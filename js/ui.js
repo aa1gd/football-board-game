@@ -54,7 +54,7 @@
       handoff: null,
       offSetup: E.defaultOffense(),
       defSetup: E.defaultDefense(),
-      passPlans: [{ step: 2, x: null, y: null }, { step: 3, x: null, y: null }],
+      passPlans: Array.from({ length: E.NUM_PLANS }, (_, i) => ({ step: i + 2, x: null, y: null })),
       picking: null,
       play: null,
       orders: { O: null, D: null },
@@ -65,7 +65,6 @@
       resolve: null,
       lastPlanner: 'O',
       summary: null,
-      throwNote: null,
       timer: null,
     });
     beginPlay(true);
@@ -202,7 +201,7 @@
   function startPlanning(team) {
     S.screen = 'plan';
     S.planTeam = team;
-    S.draft = { moves: {} };
+    S.draft = { moves: {}, throwPlan: null };
     S.selected = null;
     S.error = null;
   }
@@ -229,17 +228,6 @@
 
   function runResolve() {
     const res = E.resolveStep(S.play, S.orders.O, S.orders.D);
-    S.throwNote = null;
-    // A computer QB makes its end-of-step throw decision right away, and the
-    // throw is shown as the last part of the step.
-    if (S.play.awaitingThrow && isAI('O')) {
-      const idx = AI.throwDecision(S.play);
-      const t = E.resolveThrow(S.play, idx);
-      res.frames.push(...t.frames.slice(1));
-      noteThrow(idx);
-      // Only spectators learn that the QB passed up a throw.
-      if (idx == null && !spectating()) res.events = res.events.filter((e) => !t.events.includes(e));
-    }
     S.orders = { O: null, D: null };
     S.selected = null;
     S.handoff = null;
@@ -279,26 +267,7 @@
       return render();
     }
     if (spectating()) return spectatorStep();
-    const qbHasBall = S.play.ball.state === 'held' && S.play.ball.carrier === 'QB';
-    // While the QB holds the ball, the offense always takes the laptop next
-    // (with the same message), so the defense can't tell when a throw was possible.
-    const text = `End of step ${S.resolve.step}: Offense — your QB’s call, then plan step ${S.resolve.step + 1}.`;
-    if (S.play.awaitingThrow) return goTo('O', text, { screen: 'throw' });
-    if (qbHasBall && hotseat()) return goTo('O', text, { screen: 'plan', team: 'O' });
     toPlan(S.lastPlanner);
-  }
-
-  function noteThrow(idx) {
-    const pl = idx == null ? null : S.play.passPlans[idx];
-    S.throwNote = { step: S.play.step - 1, plan: pl };
-  }
-
-  /** The human offense's end-of-step decision; then it plans the next step. */
-  function qbDecides(idx) {
-    E.resolveThrow(S.play, idx);
-    noteThrow(idx);
-    S.lastPlanner = 'O';
-    toPlan('O', true);
   }
 
   function nextPlay() {
@@ -433,7 +402,6 @@
       case 'select-player': S.selected = S.selected === b.dataset.id ? null : b.dataset.id; break;
       case 'clear-moves': S.draft.moves = {}; S.selected = null; break;
       case 'submit-orders': return submitOrders();
-      case 'qb-throw': return qbDecides(b.dataset.i === '' ? null : +b.dataset.i);
       case 'replay': return playAnimation();
       case 'skip': clearTimeout(S.timer); S.resolve.idx = S.resolve.frames.length - 1; S.resolve.done = true; break;
       case 'continue': return continueAfterResolve();
@@ -450,6 +418,7 @@
     const t = e.target;
     if (t.name === 'autoplay') S.autoplay = t.checked;
     else if (t.name === 'plan-step') S.passPlans[+t.dataset.i].step = +t.value;
+    else if (t.name === 'throw') S.draft.throwPlan = t.value === '' ? null : +t.value;
     else return;
     render();
   });
@@ -598,7 +567,16 @@
       const cx = E.qbSpot(S.offSetup).x;
       return E.QB_ROWS.filter((y) => y !== sel.y).map((y) => ({ x: cx, y }));
     }
-    return allCells((x, y) => y === E.OFF_ROW && !S.offSetup.some((p) => p.role !== 'QB' && p.x === x));
+    const open = allCells((x, y) => y === E.OFF_ROW && !S.offSetup.some((p) => p.role !== 'QB' && p.x === x));
+    if (!sel) return open;
+    // Only squares that keep the formation legal (receivers on the ends of the line).
+    const legal = open.filter((c) => {
+      const trial = S.offSetup.map((p) => (p.id === sel.id ? { ...p, x: c.x } : { ...p }));
+      const qb = trial.find((p) => p.role === 'QB');
+      if (qb) Object.assign(qb, E.qbSpot(trial));
+      return !E.validateOffense(trial);
+    });
+    return legal.length ? legal : open;
   }
 
   function allCells(filter) {
@@ -637,9 +615,9 @@
       case 'off-passplan':
         v.players = [...setupOffense(), ...S.defSetup.map((p) => ({ ...p, team: 'D' }))];
         v.ball = { state: 'held', carrier: 'QB' };
-        v.targets = S.passPlans.map((p, i) => ({ ...p, label: 'AB'[i], cls: S.picking === i ? 'pending' : '' }));
+        v.targets = S.passPlans.map((p, i) => ({ ...p, label: E.PLAN_LABELS[i], cls: S.picking === i ? 'pending' : '' }));
         v.pick = S.picking != null;
-        v.label = v.pick ? `Click the target square for Plan ${'AB'[S.picking]}` : 'Offense: secret passing plans';
+        v.label = v.pick ? `Click the target square for Plan ${E.PLAN_LABELS[S.picking]}` : 'Offense: secret passing plans';
         break;
       case 'plan': {
         v.players = play.players;
@@ -647,7 +625,14 @@
         v.ltg = play.lineToGain;
         v.clickable = S.planTeam;
         if (S.planTeam === 'O' && play.ball.state === 'held' && play.ball.carrier === 'QB') {
-          v.targets = play.passPlans.map((p) => ({ ...p, cls: p.step < play.step ? 'expired' : '' }));
+          v.targets = play.passPlans.map((p, i) => ({
+            ...p, cls: p.step < play.step ? 'expired' : (S.draft.throwPlan === i ? 'thrown' : ''),
+          }));
+          if (S.draft.throwPlan != null) {
+            const t = play.passPlans[S.draft.throwPlan];
+            const qb = E.getPlayer(play, 'QB');
+            v.arrows.push({ x1: qb.x, y1: qb.y, x2: t.x, y2: t.y, cls: 'team-O' });
+          }
         }
         for (const [id, m] of Object.entries(S.draft.moves)) {
           if (!m.dx && !m.dy) continue;
@@ -675,17 +660,6 @@
         if (canSeePlans() && f.ball.state === 'held' && f.ball.carrier === 'QB') {
           v.targets = play.passPlans.map((p) => ({ ...p, cls: p.step < r.step ? 'expired' : '' }));
         }
-        break;
-      }
-      case 'throw': {
-        v.players = play.players;
-        v.ball = play.ball;
-        v.ltg = play.lineToGain;
-        const opts = E.throwOptions(play);
-        const qb = E.getPlayer(play, 'QB');
-        v.targets = play.passPlans.map((p, i) => ({ ...p, cls: opts.some((o) => o.index === i) ? '' : 'expired' }));
-        for (const o of opts) v.arrows.push({ x1: qb.x, y1: qb.y, x2: o.x, y2: o.y, cls: 'team-O' });
-        v.label = `End of step ${play.step} · QB: throw or keep it?`;
         break;
       }
       case 'waiting':
@@ -716,7 +690,7 @@
   const canSeePlans = () => spectating() || (S.mode === 'vsai' && !isAI('O'));
 
   function wasThrown(i) {
-    return S.play.log.some((l) => l.events.some((e) => e.startsWith(`QB throws Plan ${'AB'[i]}`)));
+    return S.play.log.some((l) => l.events.some((e) => e.startsWith(`QB throws Plan ${E.PLAN_LABELS[i]} `)));
   }
 
   /* ----- board drawing ----- */
@@ -862,7 +836,6 @@
       case 'def-setup': h = panelDefSetup(); break;
       case 'off-passplan': h = panelPassPlan(); break;
       case 'plan': h = panelPlan(); break;
-      case 'throw': h = panelThrow(); break;
       case 'resolve': h = panelResolve(); break;
       case 'play-summary': h = panelSummary(); break;
       case 'game-over': h = panelGameOver(); break;
@@ -880,7 +853,7 @@
     return `
       <span class="secret public">Formation — visible to both</span>
       <h2 class="team-O-text">Offense · Set your formation</h2>
-      <p>Click one of your players, then click a highlighted square on the row just behind the line of scrimmage.</p>
+      <p>Click one of your players, then click a highlighted square on the row just behind the line of scrimmage. The two receivers must stay on the ends of the line — one outside each end of the offensive line.</p>
       <p class="muted">3 linemen (OL) + 2 receivers (WR). The quarterback (QB) lines up directly behind the center (middle) lineman, either <b>one square</b> back (under center) or <b>two squares</b> back (shotgun): click the QB to switch. Only receivers can catch passes.</p>
       ${errorSlot}
       <div class="btn-row">
@@ -909,7 +882,7 @@
       const picking = S.picking === i;
       return `
         <div class="plan-row${picking ? ' picking' : ''}">
-          <strong>Plan ${'AB'[i]}</strong>
+          <strong>Plan ${E.PLAN_LABELS[i]}</strong>
           <label>throw on step <select name="plan-step" data-i="${i}">${opts}</select></label>
           <span>to <span class="tgt">${sq(p.x, p.y)}</span></span>
           ${picking
@@ -920,10 +893,10 @@
     return `
       ${secretBadge('D')}
       <h2 class="team-O-text">Offense · Passing plans</h2>
-      <p>You get one passing plan per receiver. Each plan says <b>which step</b> the ball can be thrown and <b>which square</b> it goes to — any square on the board, or one of the dashed squares just off a sideline (a receiver on the edge of the board can catch it there).</p>
+      <p>You get ${E.NUM_PLANS} passing plans. Each plan says <b>which step</b> the ball can be thrown and <b>which square</b> it goes to — any square on the board, or one of the dashed squares just off a sideline (a receiver on the edge of the board can catch it there).</p>
       ${rows}
-      ${S.picking != null ? `<p class="warning">Click a square on the board for Plan ${'AB'[S.picking]}.</p>` : ''}
-      <p class="muted">At the end of each planned step — after everyone has moved — you'll see the board and decide whether to actually throw. The ball lands at the end of the following step. A QB who's sacked that step never gets the throw off. If you don't throw, the QB keeps the ball and can scramble or run — but once he's on or past the line of scrimmage he can't throw forward.</p>
+      ${S.picking != null ? `<p class="warning">Click a square on the board for Plan ${E.PLAN_LABELS[S.picking]}.</p>` : ''}
+      <p class="muted">When a plan's step comes up, you decide — while planning that step's moves, from the board as it stands — whether to throw it. The ball is thrown at the start of the step and lands at its end, after everyone moves, so the defense never sees it coming. Get a receiver onto the <b>exact spot</b>: he catches it even with a defender next to him (though he's tackled right there). A defender on the exact spot intercepts; a receiver and a defender both ½ square away is incomplete. If you don't throw, the QB keeps the ball and can scramble or run — but once he's on or past the line of scrimmage he can't throw forward.</p>
       ${errorSlot}
       <div class="btn-row">
         <button class="primary team-O" data-action="done-passplan">Lock in plans — plan step 1</button>
@@ -944,7 +917,6 @@
     const doneWord = S.orders[opp] || isAI(opp) ? 'reveal the step' : `pass to ${TEAM[opp]}`;
     return `
       ${secretBadge(opp)}
-      ${throwNoteHTML(team)}
       <h2 class="team-${team}-text">Step ${play.step} · ${TEAM[team]} moves</h2>
       <p class="muted">Click a player, then a dot: small dots move ½ square, big dots move 1 square. Click the selected player again to keep them still. Hollow dots are currently occupied.</p>
       <ul class="orders">${list}</ul>
@@ -971,49 +943,29 @@
     }
     // QB has the ball
     const qb = E.getPlayer(play, 'QB');
-    const threat = play.players.filter((p) => p.team === 'D' && Math.max(Math.abs(p.x - qb.x), Math.abs(p.y - qb.y)) <= 3);
     const pastLos = qb.y >= E.LOS;
     if (team === 'D') {
-      return `<h3>Ball</h3><p>The QB has the ball. End a step within ½ square of him to sack him — a sack happens before his throw, so he never gets it off. ${pastLos ? 'He’s past the line of scrimmage: tackle him like any runner.' : 'He may scramble, or run the ball himself.'}</p>`;
+      return `<h3>Ball</h3><p>The QB has the ball. End a step within ½ square of him to sack him. He may throw this step without warning — the ball would land at the end of the step. ${pastLos ? 'He’s past the line of scrimmage: tackle him like any runner.' : 'He may also scramble, or run the ball himself.'}</p>`;
     }
-    const m = S.draft.moves.QB || { dx: 0, dy: 0 };
-    const dest = { x: qb.x + m.dx, y: qb.y + m.dy };
     const avail = E.availableThrows(play);
-    let h = '<h3>Quarterback</h3>';
+    const opts = E.throwOptions(play);
+    let h = '<h3>Quarterback: throw this step?</h3>';
     if (avail.length) {
-      h += `<p>${avail.map((t) => `Plan ${t.label} (→ <b>${sq(t.x, t.y)}</b>)`).join(' and ')} can be thrown at the <b>end of this step</b>. You’ll decide then, after seeing where everyone moved — as long as the QB isn’t sacked.</p>`;
-      const bad = avail.filter((t) => !E.canThrowFrom(dest, t));
-      if (bad.length) h += `<p class="warning">Where the QB is headed (on or past the line of scrimmage) he can’t throw Plan ${bad.map((t) => t.label).join(' or ')} forward.</p>`;
+      h += '<div class="throw-opts">';
+      h += `<label><input type="radio" name="throw" value=""${S.draft.throwPlan == null ? ' checked' : ''}>Keep the ball (scramble or run)</label>`;
+      for (const t of opts) {
+        h += `<label><input type="radio" name="throw" value="${t.index}"${S.draft.throwPlan === t.index ? ' checked' : ''}>Throw Plan ${t.label} to <b>${sq(t.x, t.y)}</b></label>`;
+      }
+      h += '</div>';
+      const bad = avail.filter((t) => !opts.some((o) => o.index === t.index));
+      if (bad.length) h += `<p class="warning">The QB is on or past the line of scrimmage, so he can’t throw Plan ${bad.map((t) => t.label).join(' or ')} forward.</p>`;
+      h += '<p class="muted">The ball is thrown at the start of the step and lands at its end, after everyone moves. Move a receiver onto the exact spot to be sure of the catch.</p>';
     } else {
       const next = play.passPlans.filter((p) => p.step > play.step).sort((a, b2) => a.step - b2.step)[0];
       h += `<p class="muted">No pass planned for this step.${next ? ` Next throw option: Plan ${next.label} on step ${next.step}.` : ' No passing plans left — the QB is a runner now.'}</p>`;
     }
     h += `<p class="muted">The QB can move like any player. ${pastLos ? 'He’s on or past the line of scrimmage, so he can’t throw forward.' : 'Once he’s on or past the line of scrimmage he can’t throw forward.'}</p>`;
-    if (threat.length) {
-      h += `<p class="warning">Pressure: ${threat.map((t) => t.id).join(', ')} could reach the QB this step.</p>`;
-    }
     return h;
-  }
-
-  function throwNoteHTML(team) {
-    const n = S.throwNote;
-    if (!n || n.step !== S.play.step - 1) return '';
-    if (n.plan) return `<p class="note">End of step ${n.step}: the QB threw${team === 'O' || canSeePlans() ? ` Plan ${n.plan.label}` : ''} to <b>${sq(n.plan.x, n.plan.y)}</b>. It lands at the end of step ${n.step + 1}.</p>`;
-    return team === 'O' ? `<p class="note">End of step ${n.step}: the QB kept the ball.</p>` : '';
-  }
-
-  function panelThrow() {
-    const play = S.play;
-    const opts = E.throwOptions(play);
-    return `
-      ${secretBadge('D')}
-      <h2 class="team-O-text">End of step ${play.step} · QB’s call</h2>
-      <p>Everyone has moved and the QB wasn’t sacked. Throw now, or keep the ball?</p>
-      <p class="muted">A thrown ball lands at the end of step ${play.step + 1}. Next step the defense moves first, then your receivers: a receiver within ½ square of the ball catches it, but any defender within ½ square intercepts it.</p>
-      <div class="btn-col">
-        ${opts.map((t) => `<button class="primary team-O" data-action="qb-throw" data-i="${t.index}">Throw Plan ${t.label} to ${sq(t.x, t.y)}</button>`).join('')}
-        <button data-action="qb-throw" data-i="">Keep the ball</button>
-      </div>`;
   }
 
   function panelResolve() {
@@ -1021,7 +973,7 @@
     const play = S.play;
     const events = r.done
       ? `<ol class="events">${r.events.map((e) => `<li>${e}</li>`).join('')}</ol>`
-      : '<p class="muted">Resolving: defense moves → offense moves → catches, tackles &amp; sacks → QB may throw…</p>';
+      : '<p class="muted">Resolving: QB throw → defense moves → offense moves → ball lands → tackles &amp; sacks…</p>';
     const next = play.over ? 'See play result' : spectating() ? `Next: step ${r.step + 1} ▶` : `Continue to step ${r.step + 1}`;
     return `
       ${publicBadge()}
@@ -1131,9 +1083,9 @@
           <li>Offense moves up the board. 1 square = 2 yards. Gain <b>10 yards in 4 downs</b> to win; otherwise the defense wins. Each play starts from a fresh line of scrimmage.</li>
           <li>The QB lines up one or two squares directly behind the center lineman.</li>
           <li>Each step, every player (QB included) may stay, or move ½ or 1 square in any of 8 directions. Players can't end on, or pass through, another player and can't leave the board.</li>
-          <li>Order within a step: <b>all defenders move → all offensive players move → catches, tackles &amp; sacks → QB may throw</b>. A player whose spot (or path) is occupied when it's their turn stays put.</li>
-          <li>Passing: 2 secret plans (step + square). At the end of a planned step, after everyone has moved, the offense sees the board and decides whether to throw. The ball lands at the end of the next step. Once on or past the line of scrimmage, the QB can't throw forward.</li>
-          <li>Catch: a receiver within ½ square of the ball catches it — unless a defender is also within ½ square (interception). Nobody nearby: incomplete. Passes may also target the dashed squares just off either sideline, caught by a player on the edge.</li>
+          <li>Order within a step: <b>QB throw (if any) → all defenders move → all offensive players move → the ball lands → tackles &amp; sacks</b>. A player whose spot (or path) is occupied when it's their turn stays put.</li>
+          <li>Passing: ${E.NUM_PLANS} secret plans (step + square). On a planned step the offense decides, while planning that step, whether to throw. The ball is thrown at the start of the step and lands at its end, so the defense can't react to it. Once on or past the line of scrimmage, the QB can't throw forward.</li>
+          <li>Catch: a receiver on the exact spot catches it (and is tackled right there if a defender is within ½ square). A defender on the exact spot intercepts. Otherwise, a receiver and a defender both within ½ square: incomplete; only one side within ½ square: that side gets it; nobody: incomplete. Passes may also target the dashed squares just off either sideline.</li>
           <li>Tackle/sack: a defender ending a step within ½ square of the ball carrier. A QB caught behind the line of scrimmage is sacked before he can throw. A QB who doesn't throw keeps playing: he can scramble or run for a gain.</li>
           <li>"Within ½ square" includes the diagonal neighbors (the 3×3 box of half-square points).</li>
           <li>An interception ends the game (turnover). A ball carrier reaching the line to gain ends the play with a first down.</li>

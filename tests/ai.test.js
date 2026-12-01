@@ -30,11 +30,6 @@ function playGame() {
       assert.equal(E.validateOrders(play, 'O', o), null);
       assert.equal(E.validateOrders(play, 'D', d), null);
       E.resolveStep(play, o, d);
-      if (play.awaitingThrow) {
-        const t = AI.throwDecision(play);
-        assert.ok(t === null || E.throwOptions(play).some((x) => x.index === t), 'illegal throw choice');
-        E.resolveThrow(play, t);
-      }
       steps++;
       assert.ok(steps < 60, 'play never ended');
     }

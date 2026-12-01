@@ -19,6 +19,8 @@
   const QB_ROWS = [3, 1];   // the QB may line up one or two squares behind the center
   const MIN_DEF_ROW = 7;    // center of the row just in front of the LOS
   const MAX_PLAN_STEP = 8;
+  const NUM_PLANS = 2;      // passing plans per play
+  const PLAN_LABELS = 'ABC';
   const FILES = 'abcdefgh';
 
   const ROLES = {
@@ -126,6 +128,13 @@
       if (xs.has(p.x)) return 'Two offensive players are on the same square.';
       xs.add(p.x);
     }
+    // Only the players on the ends of the line are eligible receivers: one
+    // receiver must be left of all the linemen and the other right of them.
+    const olX = off.filter((p) => p.role === 'OL').map((p) => p.x);
+    const wrX = off.filter((p) => p.role === 'WR').map((p) => p.x).sort((a, b) => a - b);
+    if (!(wrX[0] < Math.min(...olX) && wrX[1] > Math.max(...olX))) {
+      return 'Receivers must be on the ends of the line: one to the left of all three linemen and one to the right.';
+    }
     return null;
   }
 
@@ -143,10 +152,10 @@
   }
 
   function validatePassPlans(plans) {
-    if (!Array.isArray(plans) || plans.length !== 2) return 'You need exactly 2 passing plans (one per receiver).';
+    if (!Array.isArray(plans) || plans.length !== NUM_PLANS) return `You need exactly ${NUM_PLANS} passing plans.`;
     for (let i = 0; i < plans.length; i++) {
       const p = plans[i];
-      const name = 'Plan ' + 'AB'[i];
+      const name = 'Plan ' + PLAN_LABELS[i];
       if (!Number.isInteger(p.step) || p.step < 1 || p.step > MAX_PLAN_STEP) return `${name}: pick a step from 1 to ${MAX_PLAN_STEP}.`;
       if (p.x == null || !isPassTarget(p.x, p.y)) return `${name}: choose a target square (on the board or just off a sideline).`;
     }
@@ -163,7 +172,7 @@
       players,
       // `receiver` and `call` are optional notes the computer offense keeps on
       // its (secret) plans: the intended receiver, and a designed run call.
-      passPlans: plans.map((p, i) => ({ label: 'AB'[i], step: p.step, x: p.x, y: p.y, receiver: p.receiver || null, call: p.call || null })),
+      passPlans: plans.map((p, i) => ({ label: PLAN_LABELS[i], step: p.step, x: p.x, y: p.y, receiver: p.receiver || null, call: p.call || null })),
       step: 1,
       ball: { state: 'held', carrier: 'QB' },
       lineToGain: LOS + game.toGo,
@@ -172,9 +181,6 @@
       over: false,
       result: null,
       log: [],
-      // True between resolveStep and resolveThrow: everyone has moved and the
-      // QB (not sacked) must decide whether to throw a plan for this step.
-      awaitingThrow: false,
     };
   }
 
@@ -206,11 +212,10 @@
   const canThrowFrom = (qb, plan) => !(qb.y >= LOS && plan.y > qb.y);
 
   /**
-   * The throws the QB can actually make right now: only at the end of a step,
-   * after everyone has moved, and only passes that are legal from where he is.
+   * The throws the QB can make this step: plans due this step that are legal
+   * from where he stands now (he throws at the start of the step).
    */
   function throwOptions(play) {
-    if (!play.awaitingThrow) return [];
     const qb = getPlayer(play, 'QB');
     return availableThrows(play).filter((p) => canThrowFrom(qb, p));
   }
@@ -235,6 +240,9 @@
       const k = x + ',' + y;
       if (dests.has(k)) return `${dests.get(k)} and ${id} are both headed to the same spot.`;
       dests.set(k, id);
+    }
+    if (team === 'O' && orders && orders.throwPlan != null) {
+      if (!throwOptions(play).some((t) => t.index === orders.throwPlan)) return 'That pass cannot be thrown this step.';
     }
     return null;
   }
@@ -291,18 +299,18 @@
   }
 
   /**
-   * Resolve one step given both teams' secret orders. Order: all defenders
-   * move, all offensive players move, a thrown ball lands, tackles/sacks are
-   * checked. If the QB still has the ball and has a legal plan for this step,
-   * the step then waits (play.awaitingThrow) for resolveThrow(): the offense
-   * decides whether to throw after seeing where everyone ended up.
-   * offOrders = { moves: {id: {dx,dy}} }
+   * Resolve one step given both teams' secret orders:
+   *   1. the QB throws (if the offense chose to; decided at the start of the
+   *      step, so the defense's moves were planned without knowing),
+   *   2. all defenders move, 3. all offensive players move,
+   *   4. a thrown ball lands (see the catch rules below),
+   *   5. tackles and sacks.
+   * offOrders = { moves: {id: {dx,dy}}, throwPlan: index|null }
    * defOrders = { moves: {id: {dx,dy}} }
    * Mutates `play`; returns { step, frames, events, blocked }.
    */
   function resolveStep(play, offOrders, defOrders) {
     if (play.over) throw new Error('The play is already over.');
-    if (play.awaitingThrow) throw new Error('The QB has to decide whether to throw first.');
     const err = validateOrders(play, 'O', offOrders) || validateOrders(play, 'D', defOrders);
     if (err) throw new Error(err);
 
@@ -314,11 +322,23 @@
     const offMoves = offOrders.moves || {};
     const defMoves = defOrders.moves || {};
 
-    // 1. All defenders move, then 2. all offensive players (QB included).
+    // 1. The throw, at the start of the step.
+    if (offOrders.throwPlan != null) {
+      const plan = play.passPlans[offOrders.throwPlan];
+      const qb = getPlayer(play, 'QB');
+      play.ball = {
+        state: 'air', x: plan.x, y: plan.y, fromX: qb.x, fromY: qb.y,
+        throwStep: s, landStep: s, plan: offOrders.throwPlan,
+      };
+      events.push(`QB throws Plan ${plan.label} to ${squareName(plan.x, plan.y)}. It lands at the end of this step.`);
+      frames.push(snapshot(play, `QB throws to ${squareName(plan.x, plan.y)}!`));
+    }
+
+    // 2. All defenders move, then 3. all offensive players (QB included).
     if (moveGroup(play, ids('DL', 'CB', 'S'), defMoves, events, blocked)) frames.push(snapshot(play, 'Defense moves'));
     if (moveGroup(play, ids('OL', 'WR', 'QB'), offMoves, events, blocked)) frames.push(snapshot(play, 'Offense moves'));
 
-    // 3. A ball thrown last step lands.
+    // 4. The ball lands.
     const defenders = play.players.filter((p) => p.team === 'D');
     const dist = (p, x, y) => Math.hypot(p.x - x, p.y - y);
     const closest = (list, x, y) => list.slice().sort((a, b) => dist(a, x, y) - dist(b, x, y))[0];
@@ -326,9 +346,29 @@
     if (play.ball.state === 'air' && play.ball.landStep === s) {
       const { x, y } = play.ball;
       const sq = squareName(x, y);
+      // Catch rules, in order:
+      //   - a receiver on the exact spot catches it (and is tackled right
+      //     there if a defender is within ½ square: see step 5);
+      //   - a defender on the exact spot intercepts it;
+      //   - a receiver and a defender both within ½ square: incomplete;
+      //   - only one side within ½ square: that side gets the ball;
+      //   - nobody near it: incomplete.
       const recv = play.players.filter((p) => p.role === 'WR' && near(p, x, y));
       const defs = defenders.filter((p) => near(p, x, y));
-      if (defs.length) {
+      const on = (p) => p.x === x && p.y === y;
+      const recvOn = recv.find(on);
+      const defOn = defs.find(on);
+      if (recvOn) {
+        play.ball = { state: 'held', carrier: recvOn.id, caughtStep: s };
+        events.push(`${recvOn.id} catches the ball right on ${sq}!`);
+      } else if (defOn) {
+        events.push(`INTERCEPTED by ${defOn.id}, right on ${sq}!`);
+        endPlay(play, 'interception', `Intercepted by ${defOn.id} at ${sq}.`, null, x, y);
+      } else if (recv.length && defs.length) {
+        const names = [closest(recv, x, y), closest(defs, x, y)].map((p) => p.id).join(' and ');
+        events.push(`Contested at ${sq} (${names}): incomplete pass.`);
+        endPlay(play, 'incomplete', `Pass to ${sq} broken up — contested by ${names}.`, 0, x, y);
+      } else if (defs.length) {
         const d = closest(defs, x, y);
         events.push(`INTERCEPTED by ${d.id} at ${sq}!`);
         endPlay(play, 'interception', `Intercepted by ${d.id} at ${sq}.`, null, x, y);
@@ -342,7 +382,7 @@
       }
     }
 
-    // 4. Tackles and sacks (a sacked QB never gets his throw off).
+    // 5. Tackles and sacks.
     if (!play.over && play.ball.state === 'held') {
       const c = getPlayer(play, play.ball.carrier);
       const gain = c.y - LOS;
@@ -364,48 +404,11 @@
       }
     }
 
-    // 5. The throw is always the last thing that happens in a step: if the QB
-    //    can throw now, stop and let the offense decide (see resolveThrow).
-    //    (Nothing public is logged here, so the defense can't tell a plan existed.)
-    if (!play.over && play.ball.state === 'held' && play.ball.carrier === 'QB') {
-      play.awaitingThrow = true;
-      play.awaitingThrow = throwOptions(play).length > 0;
-    }
-
     frames.push(snapshot(play, play.over ? 'Play over: ' + play.result.text : `End of step ${s}`));
     if (!events.length) events.push('No contact. Play continues.');
     play.log.push({ step: s, events });
-    if (!play.awaitingThrow) play.step = s + 1;
-    return { step: s, frames, events, blocked, awaitingThrow: play.awaitingThrow };
-  }
-
-  /**
-   * The QB's end-of-step decision: throw passing plan `planIndex`, or keep the
-   * ball (null). Only valid while play.awaitingThrow. Finishes the step.
-   */
-  function resolveThrow(play, planIndex) {
-    if (!play.awaitingThrow) throw new Error('There is no throw to decide right now.');
-    const s = play.step;
-    const events = [];
-    const frames = [snapshot(play, `End of step ${s}: QB decides`)];
-    if (planIndex != null) {
-      if (!throwOptions(play).some((t) => t.index === planIndex)) throw new Error('That pass cannot be thrown now.');
-      const plan = play.passPlans[planIndex];
-      const qb = getPlayer(play, 'QB');
-      play.ball = {
-        state: 'air', x: plan.x, y: plan.y, fromX: qb.x, fromY: qb.y,
-        throwStep: s, landStep: s + 1, plan: planIndex,
-      };
-      events.push(`QB throws Plan ${plan.label} to ${squareName(plan.x, plan.y)}. It lands at the end of step ${s + 1}.`);
-      frames.push(snapshot(play, `QB throws to ${squareName(plan.x, plan.y)}!`));
-    } else {
-      events.push('The QB keeps the ball.');
-    }
-    const entry = play.log[play.log.length - 1];
-    if (entry && entry.step === s) entry.events.push(...events);
-    play.awaitingThrow = false;
     play.step = s + 1;
-    return { step: s, frames, events };
+    return { step: s, frames, events, blocked };
   }
 
   /** Apply a finished play to the game (downs, yardage, winner). */
@@ -438,12 +441,12 @@
   }
 
   const Engine = {
-    SIZE, LOS, FIRST_DOWN, MAX_DOWNS, OFF_ROW, QB_ROW, QB_ROWS, MIN_DEF_ROW, MAX_PLAN_STEP, FILES, ROLES, MOVES,
+    SIZE, LOS, FIRST_DOWN, MAX_DOWNS, OFF_ROW, QB_ROW, QB_ROWS, MIN_DEF_ROW, MAX_PLAN_STEP, NUM_PLANS, PLAN_LABELS, FILES, ROLES, MOVES,
     inBounds, near, isSquareCenter, isSidelineTarget, isPassTarget, squareName, ordinal, yds,
     createGame, defaultOffense, defaultDefense, qbSpot,
     validateOffense, validateDefense, validatePassPlans, validateOrders,
     createPlay, getPlayer, legalDestinations, availableThrows, throwOptions, canThrowFrom, hasThrowsLeft,
-    resolveStep, resolveThrow, applyResult,
+    resolveStep, applyResult,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = Engine;

@@ -2,16 +2,16 @@
 // Verifies the computer defense can't see the offense's passing plans before
 // a throw, using positions from real computer-vs-computer games:
 //   1. Tracing: every property read the defense makes on the play is
-//      recorded; touching `passPlans` or `log` (which records "QB keeps the
-//      ball") fails the test.
+//      recorded; touching `passPlans` (or the play `log`) fails the test.
 //   2. Differential: the same position with completely different passing
 //      plans (and log) must produce exactly the same defensive orders, with
 //      the random number generator seeded identically. This also catches
 //      indirect leaks (shared caches, engine helpers, etc.).
-//   3. Neither offense call mutates the play (in spectator mode the offense
-//      plans first, on the same play object the defense then sees).
-//   4. Before the QB's decision, nothing public from resolveStep (events,
-//      frame labels) mentions a plan.
+//   3. The offense's planning (including its throw decision) doesn't mutate
+//      the play (in spectator mode the offense plans first, on the same play
+//      object the defense then sees).
+//   4. A step without a throw reveals nothing about the plans in its public
+//      output (events, frame labels).
 'use strict';
 const assert = require('node:assert/strict');
 const E = require('../js/engine.js');
@@ -47,7 +47,7 @@ function traced(play, reads) {
 
 function randomPlans() {
   const sq = () => 2 * Math.floor(realRandom() * 8) + 1;
-  return ['A', 'B'].map((label) => ({
+  return [...E.PLAN_LABELS].map((label) => ({
     label, step: 1 + Math.floor(realRandom() * E.MAX_PLAN_STEP), x: sq(), y: sq(),
     receiver: realRandom() < 0.5 ? 'WR1' : 'WR2',
   }));
@@ -97,15 +97,11 @@ function playGame() {
       checkDefense(play);
       const d = AI.orders(play, 'D');
       const r = E.resolveStep(play, o, d);
-      // 4. Public output before the decision never mentions a plan.
-      for (const text of [...r.events, ...r.frames.map((f) => f.label)]) {
-        assert.ok(!/Plan [AB]/.test(text), `public step output mentions a plan: "${text}"`);
-      }
-      if (play.awaitingThrow) {
-        const snap = JSON.stringify(play);
-        const t = AI.throwDecision(play);
-        assert.equal(JSON.stringify(play), snap, 'throwDecision mutated the play');
-        E.resolveThrow(play, t);
+      // 4. Without a throw, public output never mentions a plan.
+      if (o.throwPlan == null) {
+        for (const text of [...r.events, ...r.frames.map((f) => f.label)]) {
+          assert.ok(!/Plan [ABC]/.test(text), `public step output mentions a plan: "${text}"`);
+        }
       }
     }
     E.applyResult(game, play);

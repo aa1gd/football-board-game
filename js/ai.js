@@ -29,8 +29,6 @@
     { WR: [1, 15], OL: [5, 7, 9] },   // the README default
     { WR: [1, 15], OL: [7, 9, 11] },
     { WR: [3, 13], OL: [5, 7, 9] },   // tight
-    { WR: [13, 15], OL: [5, 7, 9] },  // twins right
-    { WR: [1, 3], OL: [7, 9, 11] },   // twins left
     { WR: [1, 13], OL: [5, 7, 9] },
     { WR: [3, 15], OL: [7, 9, 11] },
   ];
@@ -81,17 +79,19 @@
   }
 
   /**
-   * Two passing plans, one per receiver. Candidate routes are generated with a
+   * Passing plans: one per receiver, then the best remaining route as the
+   * extra plan(s) (preferably on a step not already used). Candidate routes are generated with a
    * quick heuristic, then each is test-played a few times against the AI's
    * model of this defensive formation; the best-scoring routes are kept.
    */
   function passPlans(game, off, def) {
     const wr = off.filter((p) => p.role === 'WR').sort(byX);
     const plans = [];
+    const pool = [];
     for (const w of wr) {
       const cands = [];
       for (const s of ROUTE.steps) {
-        const reach = 2 * (s + 1);           // receiver moves on steps 1..s+1
+        const reach = 2 * s;                 // receiver moves on steps 1..s, onto the spot
         const scored = [];
         for (let y = E.MIN_DEF_ROW; y < E.SIZE; y += 2) {
           for (let x = -1; x <= E.SIZE + 1; x += 2) {   // incl. just off the sidelines
@@ -117,11 +117,22 @@
         c.score = (c.score * ROUTE.quick + testRoute(game, off, def, c, ROUTE.long) * ROUTE.long) / (ROUTE.quick + ROUTE.long) + noise(1);
       }
       cands.splice(0, cands.length, ...finalists.sort((a, b) => b.score - a.score));
+      pool.push(...cands);
       // Prefer a different (or, with ROUTE.sameStep, the same) throw step from the first receiver's plan.
       const chosen = !plans.length ? cands[0]
         : ROUTE.sameStep ? (cands.find((c) => c.step === plans[0].step && c.score > cands[0].score - ROUTE.sameSlack) || cands[0])
         : (cands.find((c) => c.step !== plans[0].step && c.score > cands[0].score - 1.5) || cands[0]);
       plans.push({ step: chosen.step, x: chosen.x, y: chosen.y, receiver: w.id });
+    }
+    // Extra plan(s): the best tested route not already chosen, preferring a new step.
+    pool.sort((a, b) => b.score - a.score);
+    while (plans.length < E.NUM_PLANS) {
+      const fresh = pool.filter((c) => !plans.some((p) => p.step === c.step && p.x === c.x && p.y === c.y));
+      const c = ROUTE.extraOption
+        // Option: same step as an existing plan, but for the other receiver.
+        ? (fresh.find((f) => plans.some((p) => p.step === f.step && p.receiver !== f.receiver)) || fresh[0])
+        : (fresh.find((f) => !plans.some((p) => p.step === f.step) && f.score > fresh[0].score - 1.5) || fresh[0]);
+      plans.push({ step: c.step, x: c.x, y: c.y, receiver: c.receiver });
     }
     return callPlay(game, off, def, plans);
   }
@@ -177,17 +188,18 @@
 
   const callOf = (play) => (play.passPlans[0] && play.passPlans[0].call ? play.passPlans[0].call : null);
 
-  const ROUTE = { steps: [1, 2, 3], perStep: 10, quick: 3, finalists: 10, long: 6, sameStep: false, sameSlack: 3 };
+  const ROUTE = { steps: [1, 2, 3], perStep: 10, quick: 3, finalists: 10, long: 6, sameStep: false, sameSlack: 3, extraOption: true };
   const THROW = { samples: 12 };
+  const QUICK = { defMin: 3 };
   const BLOCK = { range: 8, reach: 4 };
-  const MATCH = { reach: 6, depthWeight: 0.5, closeBonus: 1, jitter: 0.3 };
+  const MATCH = { reach: 3, radius: 1, nextReach: 5, nextRadius: 3, nextWeight: 0, depthWeight: 0.5, jitter: 0.3 };
   const TUNE = { ROUTE, THROW, BLOCK, SETUP, MATCH, get CALL() { return CALL; } };
 
   /** Average outcome (yards, turnovers heavily penalised) of always throwing `plan`. */
   function testRoute(game, off, def, plan, samples) {
     let total = 0;
     for (let k = 0; k < samples; k++) {
-      const play = E.createPlay(game, off, def, [plan, plan]);
+      const play = E.createPlay(game, off, def, Array(E.NUM_PLANS).fill(plan));
       let steps = 0;
       const policy = (sim) => (E.throwOptions(sim).some((t) => t.index === 0) ? 0 : null);
       while (!play.over && steps++ < 12) simStep(play, policy);
@@ -341,37 +353,37 @@
     return r.gain + (r.gain >= play.toGo ? 3 : 0);
   }
 
-  /** Play one step in a simulation, making any end-of-step throw decision with `policy`. */
+  /** Play one step in a simulation; `policy(sim)` picks this step's throw (or null). */
   function simStep(sim, policy) {
-    E.resolveStep(sim, offenseOrders(sim), defenseOrders(sim));
-    if (sim.awaitingThrow) E.resolveThrow(sim, policy(sim));
+    E.resolveStep(sim, offenseOrders(sim, policy(sim)), defenseOrders(sim));
   }
 
   /**
-   * Cheap throw policy used inside rollouts: throw if a receiver can get to the
-   * spot by the time it lands (defense moves first) and no defender is as close.
+   * Cheap throw policy used inside rollouts: throw if a receiver can get
+   * within ½ square of the spot this step and no defender is close to it.
    */
   function quickThrow(play) {
+    if (qbIsRunner(play)) return null;
     const defs = play.players.filter((p) => p.team === 'D');
     const wrs = play.players.filter((p) => p.role === 'WR');
     for (const t of E.throwOptions(play)) {
       const w = Math.min(...wrs.map((p) => cheb(p, t)));
       const d = Math.min(...defs.map((p) => cheb(p, t)));
-      if (w <= 3 && d > w + 1) return t.index;
+      if (w <= 2 && d >= QUICK.defMin) return t.index;
     }
     return null;
   }
 
   /**
-   * Monte Carlo lookahead from an end-of-step decision point: throw `throwIdx`
-   * (or keep the ball), then play the rest of the play out several times
-   * against the AI's own model of the defense.
+   * Monte Carlo lookahead: throw `throwIdx` this step (or keep the ball), then
+   * play the rest of the play out several times against the AI's own model
+   * of the defense.
    */
   function rollout(play, throwIdx, samples) {
     let total = 0;
     for (let k = 0; k < samples; k++) {
       const sim = clonePlay(play);
-      E.resolveThrow(sim, throwIdx);
+      simStep(sim, () => throwIdx);
       for (let n = 0; !sim.over && n < 10; n++) simStep(sim, quickThrow);
       total += outcomeValue(play, sim);
     }
@@ -379,8 +391,9 @@
   }
 
   /**
-   * The QB's end-of-step decision, made after seeing where everyone moved:
-   * a passing plan index, or null to keep the ball.
+   * The QB's decision for this step, made from the board as it stands (the
+   * ball is thrown at the start of the step and lands at its end): a passing
+   * plan index, or null to keep the ball.
    */
   function throwDecision(play) {
     const SAMPLES = THROW.samples;
@@ -413,7 +426,7 @@
     return c;
   }
 
-  function offenseOrders(play) {
+  function offenseOrders(play, forcedThrow) {
     const moves = {};
     const claimed = new Set();
     const commit = (p, o) => { moves[p.id] = { dx: o.dx, dy: o.dy }; claimed.add(key(o.x, o.y)); };
@@ -424,6 +437,8 @@
     const ols = play.players.filter((p) => p.role === 'OL');
 
     const qbRuns = qbIsRunner(play);
+    const throwPlan = forcedThrow !== undefined ? forcedThrow
+      : (!qbRuns && E.throwOptions(play).length ? throwDecision(play) : null);
 
     const carrier = ball.state === 'held' && (ball.carrier !== 'QB' || qbRuns) ? get(play, ball.carrier) : null;
     const predicted = carrier ? null : dlRush(play, new Set(), 0);   // where the DL will probably step
@@ -433,20 +448,19 @@
       const call = RUN_CALLS[callOf(play)];
       const laneX = call && qb.y < E.LOS + 2 ? clamp(call.lane(qb), 1, 15) : null;
       commit(qb, choose(play, qb, claimed, (m) => runCost(play, m, defs) + (laneX == null ? 0 : Math.abs(m.x - laneX) * CALL.laneWeight), 0.6));
-    } else if (ball.state === 'held' && ball.carrier === 'QB') {
+    } else if (ball.state === 'held' && ball.carrier === 'QB' && throwPlan == null) {
       const predDL = Object.values(predicted);
       const dbs = defs.filter((d) => d.role !== 'DL');
       commit(qb, choose(play, qb, claimed, (m) => qbEvadeCost(play, m, predDL, dbs), 0.3));
     }
-    let target = null;          // where the ball is (or is about to be) going
-    let landStep = null;
-    if (ball.state === 'air') { target = ball; landStep = ball.landStep; }
+    // The ball (if thrown now) lands at the end of this step.
+    const target = throwPlan != null ? play.passPlans[throwPlan] : null;
 
     // --- A ball carrier: he picks his move first, everyone else blocks for him.
     if (carrier) {
       if (carrier !== qb) commit(carrier, choose(play, carrier, claimed, (m) => runCost(play, m, defs), 0.6));
       blockFor(play, carrier, [...ols, ...wrs].filter((p) => p !== carrier), defs, claimed, commit);
-      return { moves };
+      return { moves, throwPlan: null };
     }
 
     // --- Offensive line: get in front of the rushers' predicted path.
@@ -479,27 +493,27 @@
 
     for (const w of wrs) {
       if (target && w === chaser) {
-        const rem = landStep - play.step;            // further steps after this one
+        // The ball lands at the end of this step: get onto the exact spot (that
+        // beats a nearby defender), or at least within ½ square of it.
         commit(w, choose(play, w, claimed, (m) => {
-          const need = Math.max(0, cheb(m, target) - (2 * rem + (rem === 0 ? 1 : 0)));
-          return need * 10 + cheb(m, target) * 0.8 - Math.min(nearestDefDist(defs, m), 4) * 0.3;
+          const d = cheb(m, target);
+          return (d === 0 ? 0 : d === 1 ? 4 : 10 * d) - Math.min(nearestDefDist(defs, m), 4) * 0.3;
         }));
       } else {
-        // Run the route: arrive at the plan's target as the ball lands, staying away from defenders.
+        // Run the route: be on the plan's target at the end of its step.
         const plan = target ? null : assigned(w);
         if (!plan) {
           commit(w, choose(play, w, claimed, (m) => -Math.min(nearestDefDist(defs, m), 5) - m.y * 0.2));
           continue;
         }
-        const rem = plan.step + 1 - play.step;       // steps left after this one until landing
-        const allowed = Math.max(1, 2 * rem);
+        const allowed = 2 * Math.max(0, plan.step - play.step);
         commit(w, choose(play, w, claimed, (m) => {
           const d = cheb(m, plan);
           return Math.max(0, d - allowed) * 10 + d * 0.4 - Math.min(nearestDefDist(defs, m), 4) * 0.8;
         }, 0.8));
       }
     }
-    return { moves };
+    return { moves, throwPlan };
   }
 
   /**
@@ -571,7 +585,6 @@
     const qbRuns = ball.state === 'held' && ball.carrier === 'QB' &&
       (qbNow.y >= E.LOS || play.step > E.MAX_PLAN_STEP);
     const carrier = ball.state === 'held' && (ball.carrier !== 'QB' || qbRuns) ? get(play, ball.carrier) : null;
-    const inAir = ball.state === 'air' ? ball : null;
     const matchers = [];        // defenders playing match coverage this step
 
     // --- After a catch: everyone pursues, covering the runner's likely next spots.
@@ -580,11 +593,9 @@
       return { moves };
     }
 
-    // --- Defensive line.
-    if (inAir) {
-      const tgt = inAir.landStep === play.step ? inAir : (wrs.slice().sort((a, b) => cheb(a, inAir) - cheb(b, inAir))[0]);
-      for (const d of dls) commit(d, choose(play, d, claimed, (m) => cheb(m, tgt) + eu(m, tgt) * 0.1));
-    } else {
+    // --- Defensive line. (A thrown ball lands in the same step, so the
+    //     defense never gets to react to one.)
+    {
       const pkg = schemeFor(play);
       const qb = get(play, 'QB');
       let rushers = dls;
@@ -616,18 +627,8 @@
     }
 
     // --- Defensive backs.
-    if (inAir) {
-      // Everyone breaks on the ball: a defender within ½ unit when it lands intercepts.
-      const sorted = dbs.slice().sort((a, b) => cheb(a, inAir) - cheb(b, inAir));
-      for (const d of sorted) {
-        commit(d, choose(play, d, claimed, (m) => {
-          const toBall = cheb(m, inAir);
-          if (inAir.landStep === play.step) return toBall <= 1 ? toBall * 0.1 : toBall * 3;
-          return toBall + eu(m, inAir) * 0.1;
-        }));
-      }
-    } else {
-      // Pre-throw coverage, according to this play's (secret) scheme.
+    {
+      // Coverage, according to this play's (secret) scheme.
       const pkg = schemeFor(play);
       const scheme = pkg.cb;
       const cbs = dbs.filter((d) => d.role === 'CB');
@@ -675,20 +676,22 @@
   }
 
   /**
-   * Match coverage. A pass is decided at the end of a step, after the defense
-   * has moved, and any defender within 3 half-units of the target then gets to
-   * it first (defense moves first) and intercepts. So each defender, in turn,
-   * takes the move that covers (within 3) the most still-uncovered value of
-   * the squares a receiver could reach in time (within 5 of a receiver now),
-   * where deeper squares are worth more.
+   * Match coverage. A pass is thrown at the start of a step and lands at its
+   * end, so the defense never sees it coming: a throw is broken up (or
+   * picked off) only if a defender *ends this step* within ½ square of the
+   * target (and the receiver isn't right on the spot). Each defender, in turn, takes the move that covers the most
+   * still-uncovered value of the squares a receiver could catch at this step
+   * (within 3 half-units of a receiver now), deeper squares being worth more,
+   * plus a smaller weight for squares a receiver could reach next step.
    */
   function matchCoverage(play, defenders, wrs, claimed, commit) {
     const T = [];
     for (let y = E.MIN_DEF_ROW; y < E.SIZE; y += 2) {
       for (let x = -1; x <= E.SIZE + 1; x += 2) {   // incl. just off the sidelines
         const dw = Math.min(...wrs.map((w) => cheb(w, { x, y })));
-        if (dw > MATCH.reach) continue;
-        T.push({ x, y, w: (y - E.LOS) * MATCH.depthWeight + 1 + (dw <= 3 ? MATCH.closeBonus : 0) });
+        const value = (y - E.LOS) * MATCH.depthWeight + 1;
+        if (dw <= MATCH.reach) T.push({ x, y, r: MATCH.radius, w: value });
+        if (dw <= MATCH.nextReach) T.push({ x, y, r: MATCH.nextRadius, w: value * MATCH.nextWeight });
       }
     }
     const order = defenders.slice().sort((a, b) =>
@@ -696,11 +699,11 @@
     for (const d of order) {
       const o = choose(play, d, claimed, (m) => {
         let cover = 0;
-        for (const t of T) if (t.w > 0 && cheb(m, t) <= 3) cover += t.w;
+        for (const t of T) if (t.w > 0 && cheb(m, t) <= t.r) cover += t.w;
         return -cover;
       }, MATCH.jitter);
       commit(d, o);
-      for (const t of T) if (cheb(o, t) <= 3) t.w = 0;
+      for (const t of T) if (cheb(o, t) <= t.r) t.w = 0;
     }
   }
 

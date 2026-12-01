@@ -19,13 +19,7 @@ const pos = (play, id) => { const p = E.getPlayer(play, id); return [p.x, p.y]; 
 const place = (play, id, x, y) => { const p = E.getPlayer(play, id); p.x = x; p.y = y; };
 const O = (moves = {}, throwPlan = null) => ({ moves, throwPlan });
 const D = (moves = {}) => ({ moves });
-/** Resolve a step, then make the QB's end-of-step decision (o.throwPlan, or keep). */
-const run = (play, o, d) => {
-  const r = E.resolveStep(play, o, d);
-  if (play.awaitingThrow) E.resolveThrow(play, o.throwPlan);
-  else if (!play.over) assert.equal(o.throwPlan, null, 'test expected a throw option');
-  return r;
-};
+const run = (play, o, d) => E.resolveStep(play, o, d);
 
 test('default formations are valid and QB lines up behind the center', () => {
   assert.equal(E.validateOffense(E.defaultOffense()), null);
@@ -48,12 +42,27 @@ test('QB may line up one or two squares behind the center, nowhere else', () => 
   assert.deepEqual(pos(play, 'QB'), [7, 3]);
 });
 
+test('receivers must be on the ends of the line, one on each side of the linemen', () => {
+  const twins = E.defaultOffense();
+  twins.find((p) => p.id === 'WR1').x = 13;       // both receivers right of the line
+  assert.match(E.validateOffense(twins), /ends of the line/);
+  const inside = E.defaultOffense();
+  inside.find((p) => p.id === 'OL1').x = 1;       // a lineman outside a receiver
+  inside.find((p) => p.id === 'WR1').x = 3;
+  assert.match(E.validateOffense(inside), /ends of the line/);
+  const wide = E.defaultOffense();                // spread out, but still on the ends
+  wide.find((p) => p.id === 'WR1').x = 3;
+  wide.find((p) => p.id === 'WR2').x = 11;
+  assert.equal(E.validateOffense(wide), null);
+});
+
 test('setup rules are enforced', () => {
   const off = E.defaultOffense(); off[0].y = 3;
   assert.match(E.validateOffense(off), /behind the line/);
   const def = E.defaultDefense(); def[0].y = 5;
   assert.match(E.validateDefense(def), /in front of the line/);
   assert.match(E.validatePassPlans([{ step: 1, x: null, y: null }, { step: 2, x: 1, y: 1 }]), /target/);
+  assert.match(E.validatePassPlans(plans().slice(0, 1)), /exactly 2/);
 });
 
 test('legal destinations: 16 moves in the open, fewer near the edge (QB included)', () => {
@@ -100,24 +109,46 @@ test('all defenders move before the offense: receiver blocked by DB arrival', ()
   assert.deepEqual(pos(play, 'WR1'), [1, 5]);
 });
 
-test('completed pass, then tackle gives yardage', () => {
-  const play = newPlay(E.createGame(), plans([1, 1, 9], [3, 15, 13]));
-  place(play, 'CB1', 3, 13); // corner lurking downfield
-  run(play, O({ WR1: { dx: 0, dy: 2 } }, 0), D());
-  assert.equal(play.ball.state, 'air');
-  const r = run(play, O({ WR1: { dx: 0, dy: 2 } }), D());
+test('the throw happens at the start of the step and lands at its end: catch, then tackle', () => {
+  const play = newPlay(E.createGame(), plans([1, 3, 7], [3, 15, 13]));
+  place(play, 'CB1', 5, 11);
+  const r = run(play, O({ WR1: { dx: 2, dy: 2 } }, 0), D());
+  assert.equal(r.frames[1].label, 'QB throws to b4!');     // before anyone moves
   assert.equal(play.ball.carrier, 'WR1', r.events.join(' '));
   assert.equal(play.over, false);
-  run(play, O({ WR1: { dx: 0, dy: 1 } }), D({ CB1: { dx: -2, dy: -2 } }));
+  run(play, O({ WR1: { dx: 0, dy: 2 } }), D({ CB1: { dx: -1, dy: -1 } }));
   assert.equal(play.result.type, 'tackle');
-  assert.equal(play.result.gain, 10 - 6);
+  assert.equal(play.result.gain, 9 - 6);
 });
 
-test('defender near the ball intercepts', () => {
-  const play = newPlay(E.createGame(), plans([1, 1, 9], [3, 15, 13]));
-  run(play, O({ WR1: { dx: 0, dy: 2 } }, 0), D());
-  run(play, O({ WR1: { dx: 0, dy: 2 } }), D({ CB1: { dx: 0, dy: 1 } }));
+test('receiver on the exact spot catches it, and is tackled right there if a defender is close', () => {
+  const play = newPlay(E.createGame(), plans([1, 3, 7], [3, 15, 13]));
+  run(play, O({ WR1: { dx: 2, dy: 2 } }, 0), D({ CB1: { dx: 1, dy: 0 } }));   // CB1 ½ square away
+  assert.equal(play.result.type, 'tackle');
+  assert.equal(play.result.gain, 7 - 6);
+  assert.match(play.log[0].events.join(' '), /WR1 catches the ball right on b4/);
+});
+
+test('defender on the exact spot intercepts, even with a receiver ½ square away', () => {
+  const play = newPlay(E.createGame(), plans([1, 3, 7], [3, 15, 13]));
+  run(play, O({ WR1: { dx: 1, dy: 1 } }, 0), D({ CB1: { dx: 2, dy: 0 } }));
+  assert.deepEqual(pos(play, 'WR1'), [2, 6]);
   assert.equal(play.result.type, 'interception');
+});
+
+test('receiver and defender both ½ square away (nobody on the spot): incomplete', () => {
+  const play = newPlay(E.createGame(), plans([1, 3, 7], [3, 15, 13]));
+  run(play, O({ WR1: { dx: 1, dy: 1 } }, 0), D({ CB1: { dx: 1, dy: 1 } }));
+  assert.equal(play.result.type, 'incomplete');
+  assert.match(play.result.text, /contested by WR1 and CB1/);
+});
+
+test('only a receiver ½ square away: caught', () => {
+  const play = newPlay(E.createGame(), plans([1, 3, 7], [3, 15, 13]));
+  place(play, 'CB1', 1, 13);
+  run(play, O({ WR1: { dx: 1, dy: 1 } }, 0), D());
+  assert.equal(play.ball.carrier, 'WR1');
+  assert.equal(play.over, false);
 });
 
 test('passes can go to a square just off the sideline and be caught on the edge', () => {
@@ -125,24 +156,20 @@ test('passes can go to a square just off the sideline and be caught on the edge'
   assert.match(E.validatePassPlans(plans([1, -3, 9], [2, 17, 11])), /target/);
   assert.match(E.validatePassPlans(plans([1, 1, 17], [2, 17, 11])), /target/);
   assert.equal(E.squareName(-1, 9), 'left sideline 5');
-  const play = newPlay(E.createGame(), plans([1, -1, 9], [3, 17, 13]));
-  place(play, 'CB1', 5, 13);
+  const play = newPlay(E.createGame(), plans([1, -1, 7], [3, 17, 13]));
   run(play, O({ WR1: { dx: -1, dy: 1 } }, 0), D());   // WR1 to the edge at (0, 6)
-  assert.equal(play.ball.state, 'air');
-  run(play, O({ WR1: { dx: 0, dy: 2 } }), D());
   assert.equal(play.ball.carrier, 'WR1');
-  assert.deepEqual(pos(play, 'WR1'), [0, 8]);
+  assert.deepEqual(pos(play, 'WR1'), [0, 6]);
 });
 
 test('nobody near the ball: incomplete', () => {
   const play = newPlay(E.createGame(), plans([1, 15, 15], [3, 15, 13]));
   run(play, O({}, 0), D());
-  run(play, O(), D());
   assert.equal(play.result.type, 'incomplete');
   assert.equal(play.result.gain, 0);
 });
 
-test('defender next to QB sacks him, even if he planned to throw (throw is last)', () => {
+test('defender next to QB sacks him; a QB who throws that step is already rid of it', () => {
   let play = newPlay();
   place(play, 'DL2', 8, 3);
   run(play, O(), D({ DL2: { dx: 0, dy: -1 } }));
@@ -151,18 +178,17 @@ test('defender next to QB sacks him, even if he planned to throw (throw is last)
 
   play = newPlay(E.createGame(), plans([1, 15, 15], [3, 15, 13]));
   place(play, 'DL2', 8, 3);
-  run(play, O({}, 0), D({ DL2: { dx: 0, dy: -1 } }));
-  assert.equal(play.result.type, 'sack');
-  assert.equal(play.ball.state, 'dead');
+  run(play, O({ QB: { dx: -2, dy: 0 } }, 0), D({ DL2: { dx: 0, dy: -1 } }));
+  assert.equal(play.result.type, 'incomplete');
+  assert.equal(play.log[0].events[0], 'QB throws Plan A to h8. It lands at the end of this step.');
 });
 
-test('QB can scramble away from a rusher and still throw', () => {
+test('the throw goes from where the QB stood at the start of the step', () => {
   const play = newPlay(E.createGame(), plans([1, 15, 15], [3, 15, 13]));
-  place(play, 'DL2', 8, 3);
-  run(play, O({ QB: { dx: -2, dy: 0 } }, 0), D({ DL2: { dx: 0, dy: -1 } }));
-  assert.equal(play.over, false);
-  assert.equal(play.ball.state, 'air');
-  assert.equal(play.ball.fromX, 5);
+  const r = run(play, O({ QB: { dx: -2, dy: 0 } }, 0), D());
+  const thrown = r.frames.find((f) => f.ball.state === 'air').ball;
+  assert.equal(thrown.fromX, 7);
+  assert.deepEqual(pos(play, 'QB'), [5, 1]);
 });
 
 test('holding the ball past every plan does not end the play; the QB can run', () => {
@@ -188,51 +214,18 @@ test('QB tackled on the line of scrimmage is a tackle for no gain, not a sack', 
   assert.equal(play.result.gain, 0);
 });
 
-test('the throw is decided at the end of the step, after everyone has moved', () => {
-  const play = newPlay(E.createGame(), plans([1, 15, 15], [3, 15, 13]));
-  const r = E.resolveStep(play, O({ WR2: { dx: 0, dy: 2 } }), D({ CB2: { dx: 0, dy: 2 } }));
-  assert.equal(r.awaitingThrow, true);
-  assert.equal(play.step, 1);                      // step isn't finished yet
-  assert.deepEqual(pos(play, 'CB2'), [15, 9]);      // QB can see the coverage
-  assert.deepEqual(E.throwOptions(play).map((t) => t.index), [0]);
-  assert.throws(() => E.resolveStep(play, O(), D()), /decide/);
-  assert.throws(() => E.resolveThrow(play, 1), /cannot be thrown/);
-  E.resolveThrow(play, null);                       // keep the ball
-  assert.equal(play.step, 2);
-  assert.equal(play.ball.state, 'held');
-  assert.ok(play.log[0].events.includes('The QB keeps the ball.'));
-});
-
-test('no decision when there is no plan for this step', () => {
-  const play = newPlay();                           // plans on steps 2 and 3
-  const r = E.resolveStep(play, O(), D());
-  assert.equal(r.awaitingThrow, false);
-  assert.equal(play.step, 2);
-  assert.throws(() => E.resolveThrow(play, 0), /no throw/);
-});
-
 test('QB on or past the line of scrimmage cannot throw forward', () => {
-  let play = newPlay(E.createGame(), plans([1, 15, 15], [1, 1, 1]));
-  place(play, 'QB', 13, 5);
-  E.resolveStep(play, O({ QB: { dx: 0, dy: 1 } }), D());
-  // Only the backward throw (to a square behind him) is offered.
-  assert.deepEqual(E.throwOptions(play).map((t) => t.index), [1]);
-  assert.throws(() => E.resolveThrow(play, 0), /cannot be thrown/);
-  E.resolveThrow(play, 1);
-  assert.equal(play.ball.state, 'air');
-
-  // Past the line with only forward plans: no decision, he just keeps running.
-  play = newPlay(E.createGame(), plans([1, 15, 15], [1, 13, 13]));
+  const play = newPlay(E.createGame(), plans([1, 15, 15], [1, 1, 1]));
   place(play, 'QB', 13, 7);
-  const r = E.resolveStep(play, O(), D());
-  assert.equal(r.awaitingThrow, false);
-  assert.equal(play.ball.state, 'held');
+  assert.deepEqual(E.throwOptions(play).map((t) => t.index), [1]);  // only the backward one
+  assert.throws(() => run(play, O({}, 0), D()), /cannot be thrown/);
+  run(play, O({}, 1), D());
+  assert.equal(play.result.type, 'incomplete');
 });
 
 test('cannot throw a plan on the wrong step', () => {
   const play = newPlay(E.createGame(), plans([1, 15, 15], [3, 15, 13]));
-  E.resolveStep(play, O(), D());
-  assert.throws(() => E.resolveThrow(play, 1), /cannot be thrown/);
+  assert.throws(() => run(play, O({}, 1), D()), /cannot be thrown/);
 });
 
 test('carrier reaching the line to gain ends the play with a first down', () => {
@@ -240,8 +233,7 @@ test('carrier reaching the line to gain ends the play with a first down', () => 
   const play = newPlay(game, plans([1, 15, 13], [3, 15, 13]));
   place(play, 'WR2', 15, 11);
   place(play, 'CB2', 1, 15);
-  run(play, O({}, 0), D());
-  run(play, O({ WR2: { dx: 0, dy: 2 } }), D());
+  run(play, O({ WR2: { dx: 0, dy: 2 } }, 0), D());
   assert.equal(play.ball.carrier, 'WR2');
   run(play, O({ WR2: { dx: 0, dy: 2 } }), D());
   assert.equal(play.over, false);
@@ -256,7 +248,6 @@ test('four failed downs: defense wins', () => {
   for (let i = 0; i < 4; i++) {
     const play = newPlay(game, plans([1, 15, 15], [2, 15, 15]));
     run(play, O({}, 0), D());
-    run(play, O(), D());
     assert.equal(play.result.type, 'incomplete');
     E.applyResult(game, play);
   }

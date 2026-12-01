@@ -15,7 +15,10 @@ recievers, and 1 quarterback. Defense has 3 defensive linemen, 2 cornerbacks, an
 safety.
 
 All players must start in the center of a square. Offensive linemen and
-recievers must start on the row behind the line of scrimmage. The quarterback
+recievers must start on the row behind the line of scrimmage. Only the players
+on the ends of the line are eligible recievers, so the two recievers must line
+up on either side of the offensive line: one to the left of all three linemen
+and one to the right of them (gaps are allowed). The quarterback
 must line up directly behind the center lineman, either 1 square behind him
 (under center) or 2 squares behind him (shotgun).
 
@@ -82,13 +85,14 @@ all offensive players (including the quarterback) move. If a defensive player
 is now in the way of an offensive player's planned move, the offensive player
 remains at their location.
 
-After everyone has moved, catches, tackles and sacks are checked. The throw is
-always the last event of the step.
+A thrown ball is released at the start of the step, before anyone moves, and
+lands at the end of the same step, after everyone has moved. Then tackles and
+sacks are checked.
 
 ### Passes
 #### Plans
 Quarterbacks must plan their passes before the play starts. The quarterback has
-the same number of passing plans as the number of recievers. A plan consists of:
+2 passing plans. A plan consists of:
 - On which step number the ball will be thrown
 - To which square the ball will be thrown (the ball must be thrown to the center
   of a square). The ball may also be thrown to the center of an imaginary
@@ -98,13 +102,12 @@ the same number of passing plans as the number of recievers. A plan consists of:
 #### Reads and Throws
 The ball can only be thrown according to a plan.
 
-Within a step, the ball is thrown last, after every player has moved. If a
-defender gets within half a unit of the quarterback before the throw, he is
-sacked and does not throw.
-
-The quarterback decides whether or not to throw at the end of a planned step,
-after everyone has moved, based on where his recievers and the defenders ended
-up.
+On a planned step, the quarterback decides whether or not to throw while the
+offense secretly plans that step's moves, based on where everyone stands at
+the start of the step. The ball is thrown at the start of the step and lands
+at the end of it, so the defense plans its moves without knowing whether (or
+where) a ball is coming: if a reciever and a defender guess differently, the
+reciever can get open.
 
 If the quarterback does not throw the ball on any of his plans, the play does
 not end: he keeps the ball and may scramble or run, and play continues until he
@@ -114,15 +117,18 @@ The quarterback may run the ball forward for a gain, but once he is on or in
 front of the line of scrimmage he cannot throw the ball forward.
 
 #### Catches/Interceptions
-The ball lands at the end of the step one step after the throw.
-
-On the step after a throw, if a reciever is on the square, or within half a unit
-of the thrown ball, the reciever catches the ball, EXCEPT if a defender is also
-within half a unit of the thrown ball, in which case, the ball is intercepted by
-the defense.
-
-If no player is within half a unit of the thrown ball, it is an incomplete pass
-and the play is over.
+The ball lands at the end of the step it is thrown, at the center of the
+target square:
+- If a reciever stands on the exact center, he catches it, regardless of any
+  defender half a unit away. If a defender is half a unit away, the reciever is
+  immediately tackled and the play is over.
+- Otherwise, if a defender stands on the exact center, it is intercepted.
+- Otherwise, if both a reciever and a defender are within half a unit, it is
+  an incomplete pass.
+- Otherwise, if only a reciever (or only a defender) is within half a unit,
+  he catches (or intercepts) it.
+- If no player is within half a unit of the ball, it is an incomplete pass and
+  the play is over.
 
 Play continues after a catch (regardless of if its the offense or defense that
 caught it).
@@ -136,9 +142,8 @@ play is over.
 #### Sacks
 At the end of a step, if a defender is within half a unit of the quarterback
 while he still has the ball behind the line of scrimmage, the quarterback is
-sacked. Because the throw is the last event of a step, a quarterback who is
-sacked that step does not get his throw off; he has to move out of reach (or
-throw on an earlier step) to avoid the sack.
+sacked. A quarterback who threw at the start of the step no longer has the
+ball and can't be sacked.
 
 A quarterback who runs past the line of scrimmage is a ball carrier like any
 other and is tackled (not sacked).
@@ -164,13 +169,10 @@ Each play goes:
    squares behind the center lineman (he follows the center if it moves).
 2. Defense sets its formation.
 3. Offense secretly picks its 2 passing plans (step + target square).
-4. Each step, both teams secretly plan moves (the QB included), then the step
-   is revealed and animated for both.
-5. At the end of a step with a passing plan, if the QB still has the ball and
-   wasn't sacked, the offense sees the board and decides whether to throw. In
-   hot-seat mode, whenever the QB holds the ball after a step the laptop goes
-   to the offense first (with the same message either way), so the defense
-   can't tell when a throw was possible.
+4. Each step, both teams secretly plan moves (the QB included); on a planned
+   step the offense also decides whether to throw. Then the step is revealed
+   and animated for both: the throw (if any), the moves, and where the ball
+   lands.
 
 Run the rules tests with `node tests/engine.test.js`, and a batch of
 computer-vs-computer games (checking every AI move is legal) with
@@ -184,9 +186,10 @@ same position is given completely different plans.
   offense's passing plans, and neither side sees the other's orders.
 - Offense: varies its formation and QB depth, picks passing routes by
   test-playing candidate routes against the defense's formation, and makes
-  each end-of-step throw decision by playing the rest of the play out several
-  times (throw now vs keep the ball), weighing completions and
-  run-after-catch against interceptions and sacks. While he still has throws left, the QB steps away
+  each throw decision by playing the rest of the play out several times
+  (throw this step vs keep the ball), weighing completions and
+  run-after-catch against interceptions and sacks. Receivers aim for the
+  exact center of the target. While he still has throws left, the QB steps away
   from where the rush is headed, staying behind the line of scrimmage; once
   he's out of throws (or past the line) he runs for the line to gain.
 - The offense also has designed QB runs (keeper, draw with a fake pass that
@@ -195,18 +198,17 @@ same position is given completely different plans.
   formation; runs are only called when they look clearly better, because in
   testing they were usually worse than passing.
 - Defense: each play it secretly picks a package from a mix. The main idea is
-  *match coverage*: a pass is decided after the defense has moved, and any
-  defender within 1½ squares of the target then intercepts, so defenders
-  greedily take the spots that cover the most valuable squares a receiver
-  could still reach. In most packages one or two defensive linemen with the
-  longest path to the QB drop back into that coverage; the rest rush along
-  the shortest path around blockers (sometimes with the safety blitzing).
-  Everyone breaks on a thrown ball and pursues the ball carrier by covering
-  his most likely next spots. A QB who crosses the line of scrimmage is
-  chased like any runner.
+  *match coverage*: since a throw can't be seen coming, defenders greedily
+  take the spots that cover (end the step within ½ square of) the most
+  valuable squares a receiver could catch a ball on this step. In most
+  packages one or two defensive linemen with the longest path to the QB drop
+  back into that coverage; the rest rush along the shortest path around
+  blockers (sometimes with the safety blitzing). Everyone pursues the ball
+  carrier by covering his most likely next spots. A QB who crosses the line
+  of scrimmage is chased like any runner.
 - Tuned by computer-vs-computer testing, with the offense knowing the
   defense's mix (so the defense can't win just by being unpredictable).
-  With the current rules the offense wins about 40% of games when both sides
+  With the current rules the offense wins about 53% of games when both sides
   play this way.
 
 ### Rule interpretations used by the web version
@@ -214,18 +216,17 @@ same position is given completely different plans.
   from a fresh line of scrimmage, so the line to gain can be past the board's top edge.
 - "Within half a unit" includes diagonal half-unit neighbours (the 3x3 box of
   half-unit points around a position), matching how movement is defined.
-- Order within a step: all defenders move → all offensive players move → a
-  thrown ball lands → tackles/sacks → the QB may throw.
-- The throw decision is made at the end of the plan's step, after the moves
-  are revealed. The "can't throw forward" check uses where the QB is then: a
-  throw to a square ahead of him is not offered once he is on or past the
-  line of scrimmage (a throw to a square behind him still is).
+- Order within a step: the QB throws (if he chose to) → all defenders move →
+  all offensive players move → the ball lands → tackles/sacks.
+- The "can't throw forward" check uses where the QB stands when he throws (the
+  start of the step): a throw to a square ahead of him is not allowed once he
+  is on or past the line of scrimmage (a throw to a square behind him still is).
 - A QB caught behind the line of scrimmage is a sack; on or past it, a tackle.
   A QB who reaches the line to gain earns the first down.
-- A ball landing near only defenders (no receiver) is an interception.
+- Only receivers can catch for the offense (linemen and the QB don't count).
 - Sideline passes: targets just off the left or right edge (not beyond the far
-  edge). The usual ½-square rule applies, so a player standing on the edge
-  next to the target can catch (or intercept) it.
+  edge). Nobody can stand on those centers, so the ½-square rules decide them:
+  a player on the edge next to the target can catch (or intercept) it.
 - An interception ends the game (defense wins); the return isn't played out.
 - The play ends with a first down when the ball carrier reaches the line to
   gain, or when the carrier reaches the far edge of the board.
