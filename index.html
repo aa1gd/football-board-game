@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Board Game Football</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Board Game Football</h1>
+      <button id="menu-btn" class="small">Menu</button>
+    </div>
+    <div id="scoreboard" class="scoreboard"></div>
+  </header>
+
+  <main id="app">
+    <section class="board-wrap">
+      <div id="frame-label" class="frame-label"></div>
+      <svg id="board" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Game board">
+        <defs>
+          <marker id="arrow-O" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" class="arrowhead-O"/>
+          </marker>
+          <marker id="arrow-D" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" class="arrowhead-D"/>
+          </marker>
+          <marker id="arrow-X" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" class="arrowhead-X"/>
+          </marker>
+        </defs>
+        <g id="layer-field"></g>
+        <g id="layer-under"></g>
+        <g id="layer-pieces"></g>
+        <g id="layer-ball"></g>
+        <g id="layer-over"></g>
+      </svg>
+      <div class="legend">
+        <span><i class="swatch los"></i>Line of scrimmage</span>
+        <span><i class="swatch ltg"></i>Line to gain</span>
+        <span><i class="dot team-O"></i>Offense</span>
+        <span><i class="dot team-D"></i>Defensive line</span>
+        <span><i class="dot db"></i>Defensive backs</span>
+      </div>
+    </section>
+
+    <aside id="panel" class="panel"></aside>
+  </main>
+
+  <div id="cover" class="cover" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="js/engine.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>
