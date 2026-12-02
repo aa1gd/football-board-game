@@ -1,256 +1,226 @@
 # Board Game Football
 
-A simple, two-person strategy game mimicking the play of American football that
-can be played using chess pieces on an 8x8 chess board.
-One person plays offense, one person plays defense.
+A two-player strategy game of American football, played with chess pieces on
+an ordinary 8×8 chess board. One player is the **offense**, the other the
+**defense**. Moves are written down in secret and revealed at the same time,
+so the game is about outguessing each other.
 
-## Goal
-A unit is the side length of a square.
+## What you need
 
-Offense wants to gain 5 units (10 half-units) in 4 downs.
+- A chess board and pieces (6 per side).
+- Paper and a pencil for each player, to write down secret plans and moves.
+- A coin to mark where a pass is thrown.
 
-## Setup
-Both teams have 6 players. Offense has 3 offensive linemen, 2
-recievers, and 1 quarterback. Defense has 3 defensive linemen, 2 cornerbacks, and 1
-safety.
+## The goal
 
-All players must start in the center of a square. Offensive linemen and
-recievers must start on the row behind the line of scrimmage. Only the players
-on the ends of the line are eligible recievers, so the two recievers must line
-up on either side of the offensive line: one to the left of all three linemen
-and one to the right of them (gaps are allowed). The quarterback
-must line up directly behind the center lineman, either 1 square behind him
-(under center) or 2 squares behind him (shotgun).
+The offense has **4 plays** (downs) to gain **10 yards** in total. If it does,
+the offense wins. If it doesn't, or if a pass is intercepted, the defense wins.
 
-The offense sets their formation, then the defense sets up their formation. No
-defender can start closer than the row in front of the line of scrimmage.
+Then swap sides and play again.
 
-This will be the default configuration: (lines represent grid lines, X
-represents offensive players, O represents defensive players)
+## The board
 
-+-+-+-+-+-+-+-+-+
-| | | | | | | | |
-+-+-+-+-+-+-+-+-+
-| | | | | | | | |
-+-+-+-+-+-+-+-+-+
-| | | |O| | | | |
-+-+-+-+-+-+-+-+-+
-| | | | | | | | |
-+-+-+-+-+-+-+-+-+
-|O| |O|O|O| | |O|
-+-+-+-+-+-+-+-+-+ ==> line of scrimmage
-|X| |X|X|X| | |X|
-+-+-+-+-+-+-+-+-+
-| | | | | | | | |
-+-+-+-+-+-+-+-+-+
-| | | |X| | | | |
-+-+-+-+-+-+-+-+-+
+Sit the offense at the white side (rank 1) and the defense at the black side
+(rank 8). Squares are named like chess squares: files **a–h** from the
+offense's left to right, and ranks **1–8** going away from the offense.
 
-The recievers here are on the ends of the line and are eligible recievers.
-Offensive linemen are not eligible recievers.
+The **line of scrimmage** is the line between ranks 3 and 4. Every play starts
+from this same line: after each play, put the pieces back and keep the yards
+on paper.
 
-The defense does not have to mirror the offense; it is mirrored for ease of
-illustration.
+**Half squares.** A piece can stand in three kinds of place:
+- the middle of a square,
+- the middle of an edge between two squares, or
+- a corner where squares meet.
 
-## Play
-### Movement
-All players can move, including the quarterback.
+One half square is **1 yard**. Gains are counted in half squares from the line
+of scrimmage. For example, the middle of rank 4 is 1 yard, the line between
+ranks 4 and 5 is 2 yards, and the far edge of the board is 10 yards. Behind the
+line, the middle of rank 3 is −1 yard and the back edge is −6 yards.
 
-Players can move half a unit, meaning:
-- Left, right, up, or down half a unit
-- 45 degrees, 135 degrees, 225 degrees, or 315 degrees by half a unit
-(e.g. moving from the left side edge of a square to the top side edge of a
-square)
+**Directions.** Both players use the same compass, seen from the offense's
+side. **N** is toward rank 8 (the defense's end), **S** is toward rank 1,
+**W** is toward file a, and **E** is toward file h.
 
-Players can also move one unit, meaning:
-- Left, right, up, or down one unit
-- 45 degrees, 135 degrees, 225 degrees, or 315 degrees by a unit
-(e.g. moving from the left side edge of a square to the left side edge of
-another square)
+## The teams
 
-Players on the edge of the board are in bounds, but cannot move off the board.
+Each side has 6 players. Any pieces will do, but each one must be easy to tell
+apart from the others. A dab of tape or a numbered sticker works for
+duplicates. Number the linemen and receivers left to right as they line up.
 
-When it is a player's turn to move, they cannot move on top of another player,
-nor can they move directly "through" another player.
+| Offense (white)                  | Defense (black)                 |
+|----------------------------------|---------------------------------|
+| Quarterback **QB**: king         | Linemen **D1 D2 D3**: pawns     |
+| Linemen **L1 L2 L3**: pawns      | Cornerbacks **C1 C2**: bishops  |
+| Receivers **R1 R2**: knights     | Safety **S**: queen             |
 
-### Turns
-Each play progresses step by step. Movements for that step are planned by both
-teams before the step.
+## Playing a play
 
-The play when the center snapping the ball to the quarterback (instantaneous).
+### 1. Set up
 
-#### Order within a step
-Within each step, all defensive players move first. After the defense moves,
-all offensive players (including the quarterback) move, the quarterback first,
-so his own linemen can't step into his path. If a defensive player
-is now in the way of an offensive player's planned move, the offensive player
-remains at their location.
+**The offense sets up first.** All pieces go in the middle of squares, one
+per square:
+- The 3 linemen and the 2 receivers line up on rank 3, the row just behind
+  the line.
+- One receiver must be to the left of all three linemen and the other to the
+  right of them. Gaps are allowed.
+- The QB lines up directly behind the middle lineman, either on rank 2 (under
+  center) or on rank 1 (shotgun).
 
-A thrown ball is released at the start of the step, before anyone moves, and
-lands at the end of the same step, after everyone has moved. Then tackles and
-sacks are checked.
+**Then the defense sets up.** All 6 pieces go in the middle of squares, one
+per square, anywhere on ranks 4–8.
 
-### Passes
-#### Plans
-Quarterbacks must plan their passes before the play starts. The quarterback has
-2 passing plans. A plan consists of:
-- On which step number the ball will be thrown
-- To which square the ball will be thrown (the ball must be thrown to the center
-  of a square). The ball may also be thrown to the center of an imaginary
-  square just off either sideline (adjacent to the left or right edge of the
-  board), where it can be caught by a reciever on the edge of the board.
+This is the default setup (R = receiver, L = offensive lineman, Q = QB,
+C = cornerback, D = defensive lineman, S = safety):
 
-#### Reads and Throws
-The ball can only be thrown according to a plan.
+```
+     a b c d e f g h
+  8 | | | | | | | | |
+  7 | | | | | | | | |
+  6 | | | |S| | | | |
+  5 | | | | | | | | |
+  4 |C| |D|D|D| | |C|
+    ================== line of scrimmage
+  3 |R| |L|L|L| | |R|
+  2 | | | | | | | | |
+  1 | | | |Q| | | | |
+```
 
-On a planned step, the quarterback decides whether or not to throw while the
-offense secretly plans that step's moves, based on where everyone stands at
-the start of the step. The ball is thrown at the start of the step and lands
-at the end of it, so the defense plans its moves without knowing whether (or
-where) a ball is coming: if a reciever and a defender guess differently, the
-reciever can get open.
+### 2. The offense writes two passing plans (secretly)
 
-If the quarterback does not throw the ball on any of his plans, the play does
-not end: he keeps the ball and may scramble or run, and play continues until he
-is sacked or tackled.
+Each plan says:
+- the **step** the ball may be thrown (1–8), and
+- the **target square** where the ball will land. This can be any square, or
+  an imaginary square just off the left or right edge of the board (for
+  example, "left sideline 6" is the square that would sit just left of a6).
 
-The quarterback may run the ball forward for a gain, but once he is on or in
-front of the line of scrimmage he cannot throw the ball forward.
+Call them **Plan A** and **Plan B**. The QB can only ever throw to one of
+these, and only on its step. Keep the plans hidden until the play is over.
 
-#### Catches/Interceptions
-The ball lands at the end of the step it is thrown, at the center of the
-target square:
-- If a reciever stands on the exact center, he catches it, regardless of a
-  defender half a unit away. If a defender is half a unit away, the reciever is
-  immediately tackled and the play is over. EXCEPT if two or more defenders
-  are within half a unit (double coverage), in which case it is an incomplete
-  pass.
-- Otherwise, if a defender stands on the exact center, it is intercepted.
-- Otherwise, if both a reciever and a defender are within half a unit, it is
-  an incomplete pass.
-- Otherwise, if only a reciever (or only a defender) is within half a unit,
-  he catches (or intercepts) it.
-- If no player is within half a unit of the ball, it is an incomplete pass and
-  the play is over.
+### 3. Play it out step by step
 
-Play continues after a catch (regardless of if its the offense or defense that
-caught it).
+Each step:
+1. **Both players secretly write a move for every one of their pieces:** a
+   direction and a distance, or "stay". If one of the offense's plans is for
+   this step, the offense also writes **Throw A** (or B), or nothing to keep
+   the ball.
+2. **Reveal** both sheets.
+3. **Resolve** the step in this order:
+   1. **The throw.** If the offense wrote "Throw", put the coin on the target
+      square. The QB throws from where he stands now.
+   2. **The defense moves**, all of its pieces.
+   3. **The offense moves**, the QB first, then everyone else.
+   4. **The ball lands** (see the catch rules below).
+   5. **Tackles and sacks** are checked.
 
-### Tackles/Sacks
-#### Tackles
-If the ball is caught and the play is live, at the end of a step, if a defender
-is within half a unit of the ball carrier, the ball carrier is tackled and the
-play is over.
+Keep going, step after step, until the play ends.
 
-If the ball carrier runs into a defender (the defender is standing on the spot
-he is moving to, or directly in the path of a one-unit move), he is tackled
-right there, at the defender's spot, instead of staying where he was. (If he's
-blocked by one of his own teammates he just stays put.) A quarterback who runs
-into a defender behind the line of scrimmage is sacked there.
+## Moving
 
-#### Sacks
-At the end of a step, if a defender is within half a unit of the quarterback
-while he still has the ball behind the line of scrimmage, the quarterback is
-sacked. A quarterback who threw at the start of the step no longer has the
-ball and can't be sacked.
+Every piece, the QB included, moves in one of 8 directions (N, NE, E, SE, S,
+SW, W, NW), either **½** or **1** square:
+- **½ square:** for example, from the middle of a square to the middle of its
+  edge, or diagonally to its corner.
+- **1 square:** for example, from the middle of a square to the middle of the
+  next square, including diagonally.
 
-A quarterback who runs past the line of scrimmage is a ball carrier like any
-other and is tackled (not sacked).
+Write moves like `N1`, `SW½` or `stay`.
 
+**Moving rules:**
+- A piece can't leave the board. The edges and corners of the board are in
+  bounds.
+- A piece can't end its move on another piece. On a 1-square move, it can't
+  pass through a piece standing at the halfway point.
+- A piece whose move is blocked just **stays where it was**.
+- **Exception:** a ball carrier blocked by a defender is **tackled at that
+  defender's spot**. A QB still behind the line is **sacked** there.
+- Two teammates can't be told to move to the same spot. If a piece is blocked
+  only by a teammate who hasn't moved yet, move the teammate first.
 
+## Throwing and catching
 
+- The QB can only throw on a plan's step, and only if he still has the ball.
+  If he doesn't throw, the play goes on: he can keep running and use a later
+  plan.
+- Once the QB is on or past the line of scrimmage, he can't throw to a square
+  ahead of him.
+- The ball lands at the end of the same step it's thrown, after everyone has
+  moved. So the defense never knows a pass is coming until it's too late.
+- Only receivers can catch for the offense.
 
-## Playing in the browser
+**Who gets the ball.** A player is **on the target** if he stands on the exact
+middle of the target square. He is **touching the target** if he stands on one
+of that square's edges or corners. For a sideline square, those are the three
+points along the board's edge beside it. Check these in order:
 
-Open `index.html` in a browser (no server or install needed). The start menu
-offers three modes:
+1. **A receiver is on the target:**
+   - **Two or more defenders touching it:** incomplete (double coverage).
+   - **One defender touching it:** caught, but the receiver is tackled right
+     there.
+   - **No defender touching it:** caught, and he keeps running.
+2. **A defender is on the target:** intercepted.
+3. **A receiver and a defender are both touching it:** incomplete.
+4. **Only a defender is touching it:** intercepted.
+5. **Only a receiver is touching it:** caught.
+6. **Nobody is near:** incomplete.
 
-- **Two players (hot-seat):** pass the laptop back and forth. A full-screen
-  hand-off screen appears whenever the other player needs to take over, so
-  neither player sees the other's secret input.
-- **Play the computer:** choose to play offense or defense against the AI.
-- **Spectate:** watch the computer play itself. Step through each step and
-  play with the Next button, or tick *Auto-play*. Spectators can see the
-  offense's secret passing plans.
+## Tackles and sacks
 
-Each play goes:
-1. Offense sets its formation, including whether the QB lines up 1 or 2
-   squares behind the center lineman (he follows the center if it moves).
-2. Defense sets its formation.
-3. Offense secretly picks its 2 passing plans (step + target square).
-4. Each step, both teams secretly plan moves (the QB included); on a planned
-   step the offense also decides whether to throw. Then the step is revealed
-   and animated for both: the throw (if any), the moves, and where the ball
-   lands.
+At the end of every step, if a defender is **within ½ square** of the ball
+carrier (any of the 8 spots one half-move away, diagonals included), the
+carrier is **tackled** where he stands.
 
-Run the rules tests with `node tests/engine.test.js`, and a batch of
-computer-vs-computer games (checking every AI move is legal) with
-`node tests/ai.test.js [games]`. `node tests/secrecy.test.js [games]` checks
-that the computer defense can't see the passing plans: it traces every
-property the defense reads, and confirms its orders are identical when the
-same position is given completely different plans.
+If the carrier is the QB and he's still behind the line of scrimmage, that's a
+**sack**: the offense loses the yards. A QB who has already thrown can't be
+sacked.
 
-### The computer player (`js/ai.js`)
-- Only uses information its side would have: the defense never reads the
-  offense's passing plans, and neither side sees the other's orders.
-- Offense: varies its formation and QB depth, picks passing routes by
-  test-playing candidate routes against the defense's formation, and makes
-  each throw decision by playing the rest of the play out several times
-  (throw this step vs keep the ball), weighing completions and
-  run-after-catch against interceptions and sacks. Outcomes are scored by
-  the offense's chance of winning from the resulting down and distance
-  (estimated from computer-vs-computer games), so a lost down, a sack and a
-  short gain are weighed consistently. Receivers aim for the exact center of
-  the target. Ball carriers don't give ground, and will run straight into a
-  defender ahead of them when being tackled there gains the most.
-- Opponent modeling: the offense keeps a belief over defensive styles (the
-  computer's own packages, simpler man/zone coverages, and a "read" defense
-  that jumps the spot a receiver is heading for and doubles a receiver who
-  stands still, the way people tend to play). Each step it compares where the
-  defenders actually went with what each style predicted, shifts its belief
-  toward the ones that fit, and plays out its decisions against defenses
-  drawn from that belief. The belief carries over to the next game against
-  the same opponent. While he still has throws left, the QB steps away
-  from where the rush is headed, staying behind the line of scrimmage; once
-  he's out of throws (or past the line) he runs for the line to gain.
-- The offense also has designed QB runs (keeper, draw with a fake pass that
-  can still turn into a throw, sweeps left/right). Before each play it
-  test-plays the passing plans and each run call against the defense's
-  formation; runs are only called when they look clearly better, because in
-  testing they were usually worse than passing.
-- Defense: each play it secretly picks a package from a mix. The main idea is
-  *match coverage*: since a throw can't be seen coming, defenders greedily
-  take the spots that cover (end the step within ½ square of) the most
-  valuable squares a receiver could catch a ball on this step. In most
-  packages one or two defensive linemen with the longest path to the QB drop
-  back into that coverage; the rest rush along the shortest path around
-  blockers (sometimes with the safety blitzing). Everyone pursues the ball
-  carrier by covering his most likely next spots. A QB who crosses the line
-  of scrimmage is chased like any runner.
-- Tuned by computer-vs-computer testing, with the offense knowing the
-  defense's mix (so the defense can't win just by being unpredictable).
-  With the current rules the offense wins about 64% of games when both sides
-  play this way, and about 45–55% against the human-style "read" defense it
-  has never been told about (depending on how many games it has had to learn).
+## The end of a play
 
-### Rule interpretations used by the web version
-- 1 half-unit = 1 yard, so the goal is 10 yards in 4 downs. Each play starts
-  from a fresh line of scrimmage, so the line to gain can be past the board's top edge.
-- "Within half a unit" includes diagonal half-unit neighbours (the 3x3 box of
-  half-unit points around a position), matching how movement is defined.
-- Order within a step: the QB throws (if he chose to) → all defenders move →
-  all offensive players move (the QB first) → the ball lands → tackles/sacks.
-- The "can't throw forward" check uses where the QB stands when he throws (the
-  start of the step): a throw to a square ahead of him is not allowed once he
-  is on or past the line of scrimmage (a throw to a square behind him still is).
-- A QB caught behind the line of scrimmage is a sack; on or past it, a tackle.
-  A QB who reaches the line to gain earns the first down.
-- Only receivers can catch for the offense (linemen and the QB don't count).
-- Sideline passes: targets just off the left or right edge (not beyond the far
-  edge). Nobody can stand on those centers, so the ½-square rules decide them:
-  a player on the edge next to the target can catch (or intercept) it.
-- An interception ends the game (defense wins); the return isn't played out.
-- The play ends with a first down when the ball carrier reaches the line to
-  gain, or when the carrier reaches the far edge of the board.
-- Within one team's move, a player can step into a spot a teammate vacated
-  during the same move. Two teammates can't plan to move to the same spot.
+| What happens                                       | Result                             |
+|----------------------------------------------------|------------------------------------|
+| Tackle or sack                                     | Gain (or loss) to where he was stopped |
+| Incomplete pass                                    | No gain                            |
+| Interception                                       | The defense wins the game          |
+| Ball carrier reaches the line to gain              | 10 yards reached: the offense wins |
+| Ball carrier reaches the far edge of the board     | Play ends at that spot             |
+
+After each play, add the gain to the offense's total. The **line to gain** is
+however many yards the offense still needs, counted from the line of
+scrimmage. Mark it on the side of the board with a pencil or a coin. For
+example, after a 4-yard first play it's 6 yards out: the line between ranks 6
+and 7.
+
+Then reset the pieces for the next down. After the 4th down, if the offense
+hasn't reached 10 yards, the defense wins.
+
+## Example order sheet (offense)
+
+```
+Plan A: step 2, f5
+Plan B: step 3, left sideline 7
+
+Step 1:  QB S½    L1 stay   L2 N½    L3 stay   R1 N1    R2 NW1
+Step 2:  Throw A  QB stay   L1 stay  L2 stay   L3 E½    R1 N1    R2 NW1
+```
+
+Here R2 goes h3 → g4 → f5, landing right on Plan A's target as the ball
+arrives.
+
+The defense's sheet looks the same, without the plans or throws.
+
+## Tips
+
+- A receiver standing on the exact middle of the target beats a single
+  defender, but not two.
+- The defense can't see a throw coming, so it has to guess where a receiver
+  will be at the end of each step. A receiver who breaks the opposite way to
+  his defender gets open.
+- Your linemen block simply by being in the way: nobody can move onto or
+  through them.
+
+## Digital version
+
+`index.html` is a browser version of the same game, with no install needed.
+You can play two players on one computer, play against the computer, or watch
+the computer play itself. Run the tests with `node tests/engine.test.js`,
+`node tests/ai.test.js` and `node tests/secrecy.test.js`.
