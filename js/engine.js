@@ -55,6 +55,8 @@
   const isSidelineTarget = (x, y) =>
     (x === -1 || x === SIZE + 1) && y % 2 === 1 && y > 0 && y < SIZE;
   const isPassTarget = (x, y) => isSquareCenter(x, y) || isSidelineTarget(x, y);
+  /** A lattice point as text: the square name at a square's center, else coordinates relative to the board. */
+  const squareOrPoint = (x, y) => (x % 2 === 1 && y % 2 === 1 ? squareName(x, y) : `the ${y - LOS >= 0 ? '+' : ''}${y - LOS} yd line`);
   const squareName = (x, y) => {
     const row = (y - 1) / 2 + 1;
     if (x < 0) return `left sideline ${row}`;
@@ -254,7 +256,7 @@
    * are resolved repeatedly so one player can step into a spot a teammate
    * just vacated.
    */
-  function moveGroup(play, ids, moves, events, blocked) {
+  function moveGroup(play, ids, moves, events, blocked, carrierId = null) {
     let pending = ids
       .map((id) => ({ p: getPlayer(play, id), m: moves[id] }))
       .filter((o) => o.p && o.m && (o.m.dx || o.m.dy));
@@ -276,10 +278,17 @@
     }
     for (const { p, m } of pending) {
       const tx = p.x + m.dx, ty = p.y + m.dy;
-      const by = occupant(play, tx, ty, p.id) ||
-        occupant(play, p.x + m.dx / 2, p.y + m.dy / 2, p.id);
-      events.push(`${p.id} was blocked${by ? ' by ' + by.id : ''} and stayed put.`);
-      blocked.push({ id: p.id, x: p.x, y: p.y, tx, ty });
+      // Whoever he runs into first: the midpoint of a 1-unit move, then the destination.
+      const by = occupant(play, p.x + m.dx / 2, p.y + m.dy / 2, p.id) || occupant(play, tx, ty, p.id);
+      const entry = { id: p.id, x: p.x, y: p.y, tx, ty };
+      if (p.id === carrierId && by && by.team !== p.team) {
+        // The ball carrier ran into a defender: he's tackled at the point of contact.
+        entry.contact = { id: by.id, x: by.x, y: by.y };
+        events.push(`${p.id} runs into ${by.id}.`);
+      } else {
+        events.push(`${p.id} was blocked${by ? ' by ' + by.id : ''} and stayed put.`);
+      }
+      blocked.push(entry);
     }
     return moved;
   }
@@ -302,7 +311,7 @@
    * Resolve one step given both teams' secret orders:
    *   1. the QB throws (if the offense chose to; decided at the start of the
    *      step, so the defense's moves were planned without knowing),
-   *   2. all defenders move, 3. all offensive players move,
+   *   2. all defenders move, 3. all offensive players move (the QB first),
    *   4. a thrown ball lands (see the catch rules below),
    *   5. tackles and sacks.
    * offOrders = { moves: {id: {dx,dy}}, throwPlan: index|null }
@@ -318,6 +327,9 @@
     const events = [];
     const blocked = [];
     const frames = [snapshot(play, `Step ${s}: start`)];
+    // Public record of where everyone stood at the start of the last step
+    // (so a player can see which way an opponent just moved).
+    play.prev = Object.fromEntries(play.players.map((p) => [p.id, { x: p.x, y: p.y }]));
     const ids = (...roles) => play.players.filter((p) => roles.includes(p.role)).map((p) => p.id);
     const offMoves = offOrders.moves || {};
     const defMoves = defOrders.moves || {};
@@ -335,8 +347,11 @@
     }
 
     // 2. All defenders move, then 3. all offensive players (QB included).
+    const carrierId = play.ball.state === 'held' ? play.ball.carrier : null;
     if (moveGroup(play, ids('DL', 'CB', 'S'), defMoves, events, blocked)) frames.push(snapshot(play, 'Defense moves'));
-    if (moveGroup(play, ids('OL', 'WR', 'QB'), offMoves, events, blocked)) frames.push(snapshot(play, 'Offense moves'));
+    // The QB moves first within the offense, so his own linemen can't step into his path.
+    if (moveGroup(play, [...ids('QB'), ...ids('OL', 'WR')], offMoves, events, blocked, carrierId)) frames.push(snapshot(play, 'Offense moves'));
+    const contact = carrierId && (blocked.find((b) => b.id === carrierId && b.contact) || {}).contact;
 
     // 4. The ball lands.
     const defenders = play.players.filter((p) => p.team === 'D');
@@ -348,7 +363,8 @@
       const sq = squareName(x, y);
       // Catch rules, in order:
       //   - a receiver on the exact spot catches it (and is tackled right
-      //     there if a defender is within ½ square: see step 5);
+      //     there if a defender is within ½ square: see step 5), unless two
+      //     or more defenders are within ½ square (double coverage: incomplete);
       //   - a defender on the exact spot intercepts it;
       //   - a receiver and a defender both within ½ square: incomplete;
       //   - only one side within ½ square: that side gets the ball;
@@ -358,7 +374,11 @@
       const on = (p) => p.x === x && p.y === y;
       const recvOn = recv.find(on);
       const defOn = defs.find(on);
-      if (recvOn) {
+      if (recvOn && defs.length >= 2) {
+        const names = defs.map((p) => p.id).join(' & ');
+        events.push(`${recvOn.id} is double covered at ${sq} (${names}): incomplete pass.`);
+        endPlay(play, 'incomplete', `Pass to ${sq} broken up — ${recvOn.id} double covered by ${names}.`, 0, x, y);
+      } else if (recvOn) {
         play.ball = { state: 'held', carrier: recvOn.id, caughtStep: s };
         events.push(`${recvOn.id} catches the ball right on ${sq}!`);
       } else if (defOn) {
@@ -382,7 +402,20 @@
       }
     }
 
-    // 5. Tackles and sacks.
+    // 5. Tackles and sacks. A ball carrier who ran into a defender is
+    //    tackled right there, at the point of contact.
+    if (!play.over && contact) {
+      const c = getPlayer(play, carrierId);
+      const gain = contact.y - LOS;
+      const where = squareOrPoint(contact.x, contact.y);
+      if (c.id === 'QB' && contact.y < LOS) {
+        events.push(`SACKED by ${contact.id}!`);
+        endPlay(play, 'sack', `QB ran into ${contact.id} and was sacked at ${where} for a loss of ${yds(-gain)}.`, gain, contact.x, contact.y);
+      } else {
+        events.push(`${c.id} is tackled by ${contact.id} at ${where}.`);
+        endPlay(play, 'tackle', `${c.id} ran into ${contact.id} and was tackled at ${where} for ${gain >= 0 ? 'a gain of ' + yds(gain) : 'a loss of ' + yds(-gain)}.`, gain, contact.x, contact.y);
+      }
+    }
     if (!play.over && play.ball.state === 'held') {
       const c = getPlayer(play, play.ball.carrier);
       const gain = c.y - LOS;

@@ -81,7 +81,8 @@ The play when the center snapping the ball to the quarterback (instantaneous).
 
 #### Order within a step
 Within each step, all defensive players move first. After the defense moves,
-all offensive players (including the quarterback) move. If a defensive player
+all offensive players (including the quarterback) move, the quarterback first,
+so his own linemen can't step into his path. If a defensive player
 is now in the way of an offensive player's planned move, the offensive player
 remains at their location.
 
@@ -119,9 +120,11 @@ front of the line of scrimmage he cannot throw the ball forward.
 #### Catches/Interceptions
 The ball lands at the end of the step it is thrown, at the center of the
 target square:
-- If a reciever stands on the exact center, he catches it, regardless of any
+- If a reciever stands on the exact center, he catches it, regardless of a
   defender half a unit away. If a defender is half a unit away, the reciever is
-  immediately tackled and the play is over.
+  immediately tackled and the play is over. EXCEPT if two or more defenders
+  are within half a unit (double coverage), in which case it is an incomplete
+  pass.
 - Otherwise, if a defender stands on the exact center, it is intercepted.
 - Otherwise, if both a reciever and a defender are within half a unit, it is
   an incomplete pass.
@@ -138,6 +141,12 @@ caught it).
 If the ball is caught and the play is live, at the end of a step, if a defender
 is within half a unit of the ball carrier, the ball carrier is tackled and the
 play is over.
+
+If the ball carrier runs into a defender (the defender is standing on the spot
+he is moving to, or directly in the path of a one-unit move), he is tackled
+right there, at the defender's spot, instead of staying where he was. (If he's
+blocked by one of his own teammates he just stays put.) A quarterback who runs
+into a defender behind the line of scrimmage is sacked there.
 
 #### Sacks
 At the end of a step, if a defender is within half a unit of the quarterback
@@ -188,8 +197,20 @@ same position is given completely different plans.
   test-playing candidate routes against the defense's formation, and makes
   each throw decision by playing the rest of the play out several times
   (throw this step vs keep the ball), weighing completions and
-  run-after-catch against interceptions and sacks. Receivers aim for the
-  exact center of the target. While he still has throws left, the QB steps away
+  run-after-catch against interceptions and sacks. Outcomes are scored by
+  the offense's chance of winning from the resulting down and distance
+  (estimated from computer-vs-computer games), so a lost down, a sack and a
+  short gain are weighed consistently. Receivers aim for the exact center of
+  the target. Ball carriers don't give ground, and will run straight into a
+  defender ahead of them when being tackled there gains the most.
+- Opponent modeling: the offense keeps a belief over defensive styles (the
+  computer's own packages, simpler man/zone coverages, and a "read" defense
+  that jumps the spot a receiver is heading for and doubles a receiver who
+  stands still, the way people tend to play). Each step it compares where the
+  defenders actually went with what each style predicted, shifts its belief
+  toward the ones that fit, and plays out its decisions against defenses
+  drawn from that belief. The belief carries over to the next game against
+  the same opponent. While he still has throws left, the QB steps away
   from where the rush is headed, staying behind the line of scrimmage; once
   he's out of throws (or past the line) he runs for the line to gain.
 - The offense also has designed QB runs (keeper, draw with a fake pass that
@@ -208,8 +229,9 @@ same position is given completely different plans.
   of scrimmage is chased like any runner.
 - Tuned by computer-vs-computer testing, with the offense knowing the
   defense's mix (so the defense can't win just by being unpredictable).
-  With the current rules the offense wins about 53% of games when both sides
-  play this way.
+  With the current rules the offense wins about 64% of games when both sides
+  play this way, and about 45–55% against the human-style "read" defense it
+  has never been told about (depending on how many games it has had to learn).
 
 ### Rule interpretations used by the web version
 - 1 half-unit = 1 yard, so the goal is 10 yards in 4 downs. Each play starts
@@ -217,7 +239,7 @@ same position is given completely different plans.
 - "Within half a unit" includes diagonal half-unit neighbours (the 3x3 box of
   half-unit points around a position), matching how movement is defined.
 - Order within a step: the QB throws (if he chose to) → all defenders move →
-  all offensive players move → the ball lands → tackles/sacks.
+  all offensive players move (the QB first) → the ball lands → tackles/sacks.
 - The "can't throw forward" check uses where the QB stands when he throws (the
   start of the step): a throw to a square ahead of him is not allowed once he
   is on or past the line of scrimmage (a throw to a square behind him still is).

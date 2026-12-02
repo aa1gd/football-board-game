@@ -95,6 +95,15 @@ test('a one-unit move cannot pass through a player', () => {
   assert.deepEqual(pos(play, 'S'), [7, 11]);
 });
 
+test('the QB moves first within the offense: a lineman can\'t cut into his path', () => {
+  const play = newPlay();
+  place(play, 'OL2', 7, 4);
+  // OL2 heads for (7, 2), the midpoint of the QB's 1-unit move from (7, 1) to (7, 3).
+  run(play, O({ QB: { dx: 0, dy: 2 }, OL2: { dx: 0, dy: -2 } }), D());
+  assert.deepEqual(pos(play, 'QB'), [7, 3]);
+  assert.deepEqual(pos(play, 'OL2'), [7, 4]);     // OL2 is the one blocked (by the QB)
+});
+
 test('teammate can step into a spot vacated in the same group', () => {
   const play = newPlay();
   run(play, O(), D({ DL1: { dx: 2, dy: 0 }, DL2: { dx: 0, dy: 2 } }));
@@ -127,6 +136,15 @@ test('receiver on the exact spot catches it, and is tackled right there if a def
   assert.equal(play.result.type, 'tackle');
   assert.equal(play.result.gain, 7 - 6);
   assert.match(play.log[0].events.join(' '), /WR1 catches the ball right on b4/);
+});
+
+test('double coverage: two defenders within ½ square of a receiver on the spot: incomplete', () => {
+  const play = newPlay(E.createGame(), plans([1, 3, 7], [3, 15, 13]));
+  place(play, 'DL1', 5, 9);
+  run(play, O({ WR1: { dx: 2, dy: 2 } }, 0), D({ CB1: { dx: 1, dy: 0 }, DL1: { dx: -1, dy: -1 } }));
+  assert.deepEqual(pos(play, 'WR1'), [3, 7]);
+  assert.equal(play.result.type, 'incomplete');
+  assert.match(play.result.text, /double covered by/);
 });
 
 test('defender on the exact spot intercepts, even with a receiver ½ square away', () => {
@@ -204,6 +222,42 @@ test('holding the ball past every plan does not end the play; the QB can run', (
   run(play, O({ QB: { dx: 0, dy: 2 } }), D({ CB2: { dx: -1, dy: 1 } }));
   assert.equal(play.result.type, 'tackle');
   assert.equal(play.result.gain, 9 - 6);
+});
+
+test('a ball carrier who runs into a defender is tackled at the point of contact', () => {
+  const play = newPlay(E.createGame(), plans([1, 3, 7], [3, 15, 13]));
+  place(play, 'CB1', 3, 11);
+  run(play, O({ WR1: { dx: 2, dy: 2 } }, 0), D());          // caught on b4 (3, 7)
+  assert.equal(play.ball.carrier, 'WR1');
+  // CB1 stands right in the path of WR1's 1-unit move (at its midpoint).
+  place(play, 'CB1', 3, 8);
+  run(play, O({ WR1: { dx: 0, dy: 2 } }), D());
+  assert.equal(play.result.type, 'tackle');
+  assert.equal(play.result.gain, 8 - 6);                     // where CB1 stands, not where WR1 was
+  assert.deepEqual(pos(play, 'WR1'), [3, 7]);
+  assert.match(play.result.text, /ran into CB1/);
+
+  // A defender on the destination square: tackled there.
+  const p2 = newPlay(E.createGame(), plans([1, 3, 7], [3, 15, 13]));
+  place(p2, 'CB1', 3, 13);
+  run(p2, O({ WR1: { dx: 2, dy: 2 } }, 0), D());
+  place(p2, 'CB1', 3, 9);
+  run(p2, O({ WR1: { dx: 0, dy: 2 } }), D());
+  assert.equal(p2.result.type, 'tackle');
+  assert.equal(p2.result.gain, 9 - 6);
+});
+
+test('a QB who runs into a defender behind the line is sacked there; teammates just block', () => {
+  let play = newPlay();
+  place(play, 'DL2', 7, 3);
+  run(play, O({ QB: { dx: 0, dy: 2 } }), D());
+  assert.equal(play.result.type, 'sack');
+  assert.equal(play.result.gain, 3 - 6);
+  play = newPlay();
+  place(play, 'QB', 7, 3);
+  run(play, O({ QB: { dx: 0, dy: 2 } }), D());              // into his own center: just blocked
+  assert.equal(play.over, false);
+  assert.deepEqual(pos(play, 'QB'), [7, 3]);
 });
 
 test('QB tackled on the line of scrimmage is a tackle for no gain, not a sack', () => {

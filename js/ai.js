@@ -85,6 +85,7 @@
    * model of this defensive formation; the best-scoring routes are kept.
    */
   function passPlans(game, off, def) {
+    newGameBelief(game);
     const wr = off.filter((p) => p.role === 'WR').sort(byX);
     const plans = [];
     const pool = [];
@@ -155,6 +156,7 @@
     let total = 0;
     for (let k = 0; k < samples; k++) {
       const play = E.createPlay(game, off, def, plans);
+      simPlays.add(play);
       for (let n = 0; !play.over && n < 14; n++) simStep(play, quickThrow);
       total += outcomeValue(play, play);
     }
@@ -189,23 +191,23 @@
   const callOf = (play) => (play.passPlans[0] && play.passPlans[0].call ? play.passPlans[0].call : null);
 
   const ROUTE = { steps: [1, 2, 3], perStep: 10, quick: 3, finalists: 10, long: 6, sameStep: false, sameSlack: 3, extraOption: true };
-  const THROW = { samples: 12 };
+  const THROW = { samples: 12, worstWeight: 0 };
+  const RUN = { backPenalty: 4 };
   const QUICK = { defMin: 3 };
   const BLOCK = { range: 8, reach: 4 };
-  const MATCH = { reach: 3, radius: 1, nextReach: 5, nextRadius: 3, nextWeight: 0, depthWeight: 0.5, jitter: 0.3 };
-  const TUNE = { ROUTE, THROW, BLOCK, SETUP, MATCH, get CALL() { return CALL; } };
+  const MATCH = { reach: 3, radius: 1, nextReach: 5, nextRadius: 3, nextWeight: 0, depthWeight: 0.5, jitter: 0.3, double: 1 };
+  const TUNE = { ROUTE, THROW, BLOCK, SETUP, MATCH, RUN, get CALL() { return CALL; }, get MODEL() { return MODEL; } };
 
   /** Average outcome (yards, turnovers heavily penalised) of always throwing `plan`. */
   function testRoute(game, off, def, plan, samples) {
     let total = 0;
     for (let k = 0; k < samples; k++) {
       const play = E.createPlay(game, off, def, Array(E.NUM_PLANS).fill(plan));
+      simPlays.add(play);
       let steps = 0;
       const policy = (sim) => (E.throwOptions(sim).some((t) => t.index === 0) ? 0 : null);
       while (!play.over && steps++ < 12) simStep(play, policy);
-      const r = play.result;
-      if (!r) continue;
-      total += r.type === 'interception' ? -14 : r.gain;
+      total += outcomeValue(play, play);
     }
     return total / samples;
   }
@@ -221,6 +223,11 @@
   /* ------------------------------------------------------------ helpers */
 
   const get = (play, id) => play.players.find((p) => p.id === id);
+  const REACH = new Set(['0,0', ...E.MOVES.map((m) => m.dx + ',' + m.dy)]);
+  /** Can `p` land exactly on `t` this step (ignoring other players)? */
+  const canLandOn = (p, t) => REACH.has((t.x - p.x) + ',' + (t.y - p.y));
+  /** Can `p` end this step within ½ square of `t`? */
+  const canEndNear = (p, t) => cheb(p, t) <= 1 || [...E.MOVES].some((m) => cheb({ x: p.x + m.dx, y: p.y + m.dy }, t) <= 1);
 
   /** Moves for `p` that aren't blocked right now and don't collide with teammates' plans. */
   const occBuf = new Uint8Array(N * N);
@@ -317,10 +324,15 @@
     return moves;
   }
 
-  /** How attractive a spot is for the ball carrier (lower is better). */
-  function runCost(play, m, defs) {
+  /**
+   * How attractive a spot is for the ball carrier (lower is better). He's
+   * tackled where he ends a step, so giving ground (moving backward from
+   * `from`) is penalised heavily: better to stay or go forward.
+   */
+  function runCost(play, m, defs, from) {
     let c = -m.y * 1.2;
     if (m.y >= play.lineToGain) c -= 60;
+    if (from && m.y < from.y) c += (from.y - m.y) * RUN.backPenalty;
     for (const d of defs) {
       const dd = cheb(d, m);
       if (dd <= 1) c += 14; else if (dd <= 3) c += 5; else if (dd <= 4) c += 1;
@@ -328,12 +340,37 @@
     return c;
   }
 
+  /**
+   * The ball carrier's move. Besides open squares, he may run straight into a
+   * defender: that ends the play with a tackle right there, which can be
+   * worth it if the defender is ahead of him ("falling forward").
+   */
+  function runnerMove(play, c, claimed, defs, extra = () => 0) {
+    const from = c.role === 'QB' && c.y < E.LOS ? null : c;
+    const best = choose(play, c, claimed, (m) => runCost(play, m, defs, from) + extra(m), 0.6);
+    const bestCost = runCost(play, best, defs, from) + extra(best);
+    let contact = null;
+    for (const mv of E.MOVES) {
+      const far = Math.abs(mv.dx) === 2 || Math.abs(mv.dy) === 2;
+      const hit = (far && defs.find((d) => d.x === c.x + mv.dx / 2 && d.y === c.y + mv.dy / 2)) ||
+        defs.find((d) => d.x === c.x + mv.dx && d.y === c.y + mv.dy);
+      if (!hit) continue;
+      const cost = -hit.y * 1.2 + (hit.y >= play.lineToGain ? -60 : 0) + 14 +
+        (from && hit.y < from.y ? (from.y - hit.y) * RUN.backPenalty : 0);
+      if (!contact || cost < contact.cost) contact = { dx: mv.dx, dy: mv.dy, x: c.x + mv.dx, y: c.y + mv.dy, cost };
+    }
+    return contact && contact.cost < bestCost ? contact : best;
+  }
+
   const nearestDefDist = (defs, pt) => Math.min(...defs.map((d) => cheb(d, pt)));
 
   /* ------------------------------------------------------------ offense */
 
+  // Plays that only exist inside the offense's simulations: there the
+  // defense is drawn from the offense's *belief* about its opponent.
+  const simPlays = new WeakSet();
   function clonePlay(play) {
-    return {
+    const sim = {
       ...play,
       players: play.players.map((p) => ({ ...p })),
       passPlans: play.passPlans.map((p) => ({ ...p })),
@@ -341,16 +378,34 @@
       result: null,
       log: [],
     };
+    simPlays.add(sim);
+    return sim;
   }
 
-  /** How good a finished play is for the offense, given the down. */
+  /**
+   * Chance the offense goes on to win from `down` and `toGo` (yards still
+   * needed). Logistic fits to computer-vs-computer results.
+   */
+  const WINP = { 2: [8, 2.5], 3: [5.5, 2], 4: [3.5, 1.2] };
+  function winProb(down, toGo) {
+    if (toGo <= 0) return 1;
+    if (down > E.MAX_DOWNS) return 0;
+    const [mid, scale] = WINP[down] || WINP[2];
+    return 1 / (1 + Math.exp((toGo - mid) / scale));
+  }
+
+  /** Value of a play ending with `gain` yards (null = interception), in "yards" (20 × win chance). */
+  function valueOfGain(play, gain) {
+    if (gain == null) return 0;
+    if (gain >= play.toGo) return 20;
+    return 20 * winProb(play.down + 1, play.toGo - gain);
+  }
+
+  /** How good a finished play is for the offense. */
   function outcomeValue(play, sim) {
     const r = sim.result;
-    const lastDown = play.down === E.MAX_DOWNS;
-    if (!r) return 0;
-    if (r.type === 'interception') return lastDown ? -8 : -14;   // a turnover ends the game
-    if (lastDown) return r.gain >= play.toGo ? 10 : -8 + r.gain * 0.1;
-    return r.gain + (r.gain >= play.toGo ? 3 : 0);
+    if (!r) return valueOfGain(play, 0);
+    return valueOfGain(play, r.type === 'interception' ? null : r.gain);
   }
 
   /** Play one step in a simulation; `policy(sim)` picks this step's throw (or null). */
@@ -367,9 +422,10 @@
     const defs = play.players.filter((p) => p.team === 'D');
     const wrs = play.players.filter((p) => p.role === 'WR');
     for (const t of E.throwOptions(play)) {
-      const w = Math.min(...wrs.map((p) => cheb(p, t)));
-      const d = Math.min(...defs.map((p) => cheb(p, t)));
-      if (w <= 2 && d >= QUICK.defMin) return t.index;
+      if (!wrs.some((w) => canLandOn(w, t))) continue;
+      if (defs.some((d) => canLandOn(d, t))) continue;
+      if (defs.filter((d) => canEndNear(d, t)).length >= 2) continue;
+      return t.index;
     }
     return null;
   }
@@ -401,10 +457,42 @@
     if (!opts.length) return null;
     let best = { idx: null, ev: rollout(play, null, SAMPLES) };
     for (const t of opts) {
-      const ev = rollout(play, t.index, SAMPLES);
+      const a = THROW.worstWeight;
+      const ev = (1 - a) * rollout(play, t.index, SAMPLES) + (a ? a * worstCaseThrow(play, t) : 0);
       if (ev > best.ev + (Math.random() - 0.5) * 0.4) best = { idx: t.index, ev };
     }
     return best.idx;
+  }
+
+  /**
+   * What a throw to `t` is worth if the defense guesses right (a careful
+   * opponent): a defender who can get onto the exact spot first intercepts;
+   * two defenders who can get within ½ square break it up; a receiver already
+   * standing on the spot can't be beaten to it.
+   */
+  function worstCaseThrow(play, t) {
+    const INT = valueOfGain(play, null);
+    const INC = valueOfGain(play, 0);
+    const CATCH = valueOfGain(play, t.y - E.LOS);
+    const defs = play.players.filter((p) => p.team === 'D');
+    const wrs = play.players.filter((p) => p.role === 'WR');
+    const nNear = defs.filter((d) => canEndNear(d, t)).length;   // can end within ½ square
+    let best = -Infinity;
+    for (const w of wrs) {
+      let v;
+      const onSpot = w.x === t.x && w.y === t.y;
+      // Defenders move first: one who can land on the spot (or on the
+      // receiver's path to it) beats him there.
+      const mid = { x: (w.x + t.x) / 2, y: (w.y + t.y) / 2 };
+      const canTake = !onSpot && defs.some((d) => canLandOn(d, t));
+      const canCut = cheb(w, t) === 2 && defs.some((d) => canLandOn(d, mid));
+      if (onSpot) v = nNear >= 2 ? INC : CATCH;
+      else if (canLandOn(w, t)) v = canTake ? INT : canCut ? (nNear ? INT : INC) : nNear >= 2 ? INC : CATCH;
+      else if (canEndNear(w, t)) v = canTake ? INT : nNear >= 1 ? INC : CATCH;
+      else v = nNear ? INT : INC;
+      best = Math.max(best, v);
+    }
+    return best;
   }
 
   /**
@@ -427,6 +515,7 @@
   }
 
   function offenseOrders(play, forcedThrow) {
+    if (forcedThrow === undefined && !simPlays.has(play)) observeDefense(play);
     const moves = {};
     const claimed = new Set();
     const commit = (p, o) => { moves[p.id] = { dx: o.dx, dy: o.dy }; claimed.add(key(o.x, o.y)); };
@@ -447,7 +536,7 @@
     if (carrier === qb) {
       const call = RUN_CALLS[callOf(play)];
       const laneX = call && qb.y < E.LOS + 2 ? clamp(call.lane(qb), 1, 15) : null;
-      commit(qb, choose(play, qb, claimed, (m) => runCost(play, m, defs) + (laneX == null ? 0 : Math.abs(m.x - laneX) * CALL.laneWeight), 0.6));
+      commit(qb, runnerMove(play, qb, claimed, defs, (m) => (laneX == null ? 0 : Math.abs(m.x - laneX) * CALL.laneWeight)));
     } else if (ball.state === 'held' && ball.carrier === 'QB' && throwPlan == null) {
       const predDL = Object.values(predicted);
       const dbs = defs.filter((d) => d.role !== 'DL');
@@ -458,7 +547,7 @@
 
     // --- A ball carrier: he picks his move first, everyone else blocks for him.
     if (carrier) {
-      if (carrier !== qb) commit(carrier, choose(play, carrier, claimed, (m) => runCost(play, m, defs), 0.6));
+      if (carrier !== qb) commit(carrier, runnerMove(play, carrier, claimed, defs));
       blockFor(play, carrier, [...ols, ...wrs].filter((p) => p !== carrier), defs, claimed, commit);
       return { moves, throwPlan: null };
     }
@@ -559,14 +648,85 @@
     drop2Match:{ cb: 'match',  s: 'match',  dl: 'drop2Match' },
     dropMatchBlitz: { cb: 'match', s: 'blitz', dl: 'dropMatch' },
     matchBlitz:{ cb: 'match',  s: 'blitz',  dl: 'rush' },
+    // "Read" coverage plays the receivers the way a person tends to: jump the
+    // spot a receiver is heading for, and double a receiver who stands still.
+    read:      { cb: 'read',   s: 'read',   dl: 'dropMatch' },
   };
   // Chosen by computer-vs-computer testing (see README): match coverage with a
   // lineman dropping into it held up best, even against an offense that knows the mix.
   let MIX = ['dropMatch', 'dropMatch', 'drop2Match', 'dropMatchBlitz', 'match'];
   const schemes = new WeakMap();
   function schemeFor(play) {
-    if (!schemes.has(play)) schemes.set(play, PACKAGES[pick(MIX)]);
+    if (!schemes.has(play)) schemes.set(play, PACKAGES[simPlays.has(play) ? sampleBelief() : pick(MIX)]);
     return schemes.get(play);
+  }
+
+  /*
+   * Opponent modeling (offense). The offense keeps a belief over defensive
+   * styles. Before each step it predicts how each style would move the
+   * defenders; after the step it sees where they actually went (public
+   * information) and shifts weight toward the styles that predicted it best.
+   * Its simulations then draw defenses from this belief. The belief carries
+   * over between games against the same opponent (faded toward the prior).
+   */
+  const MODEL = { styles: ['dropMatch', 'drop2Match', 'dropMatchBlitz', 'match', 'read', 'inside', 'press', 'zone', 'trail', 'blitz'],
+    other: 0.3, temp: 3, floor: 0.02, enabled: true };
+  let belief = null;
+  let beliefGame = null;
+  const predictions = new WeakMap();
+  function priorBelief() {
+    const b = {};
+    for (const st of MODEL.styles) b[st] = MODEL.other;
+    for (const st of MIX) b[st] = (b[st] || 0) + 1;
+    return normalize(b);
+  }
+  function normalize(b) {
+    const tot = Object.values(b).reduce((x, y) => x + y, 0);
+    for (const k of Object.keys(b)) b[k] /= tot;
+    return b;
+  }
+  function sampleBelief() {
+    if (!MODEL.enabled) return pick(MIX);
+    if (!belief) belief = priorBelief();
+    let r = Math.random();
+    for (const [k, w] of Object.entries(belief)) { r -= w; if (r <= 0) return k; }
+    return Object.keys(belief)[0];
+  }
+  /** Called with each real play the offense plans for: learn from last step, predict this one. */
+  function observeDefense(play) {
+    if (!MODEL.enabled) return;
+    if (!belief) belief = priorBelief();
+    const prev = predictions.get(play);
+    if (prev && prev.step === play.step - 1) {
+      for (const [st, pos] of Object.entries(prev.pos)) {
+        let miss = 0;
+        for (const [id, q] of Object.entries(pos)) miss += cheb(q, get(play, id));
+        belief[st] = (belief[st] || 0) * Math.exp(-miss / MODEL.temp);
+      }
+      normalize(belief);
+      for (const k of Object.keys(belief)) belief[k] = Math.max(belief[k], MODEL.floor);
+      normalize(belief);
+    }
+    const pos = {};
+    for (const st of MODEL.styles) {
+      const sim = clonePlay(play);
+      schemes.set(sim, PACKAGES[st]);
+      const d = defenseOrders(sim);
+      pos[st] = {};
+      for (const p of sim.players) if (p.team === 'D') {
+        const m = d.moves[p.id] || { dx: 0, dy: 0 };
+        pos[st][p.id] = { x: p.x + m.dx, y: p.y + m.dy };
+      }
+    }
+    predictions.set(play, { step: play.step, pos });
+  }
+  function newGameBelief(game) {
+    if (game === beliefGame) return;
+    beliefGame = game;
+    if (game.playNumber !== 1 || !belief) return;
+    const prior = priorBelief();
+    for (const k of Object.keys(prior)) belief[k] = 0.5 * (belief[k] || 0) + 0.5 * prior[k];
+    normalize(belief);
   }
 
   function defenseOrders(play) {
@@ -640,8 +800,8 @@
         if (a <= b) pairs.push([cbs[0], wrs[0]], [cbs[1], wrs[1]]);
         else pairs.push([cbs[0], wrs[1]], [cbs[1], wrs[0]]);
       }
-      if (scheme === 'match') pairs.length = 0, matchers.push(...cbs);
-      if (safety && pkg.s === 'match') matchers.push(safety);
+      if (scheme === 'match' || scheme === 'read') pairs.length = 0, matchers.push(...cbs);
+      if (safety && (pkg.s === 'match' || pkg.s === 'read')) matchers.push(safety);
       for (const [cb, w] of pairs) {
         let spot;
         if (scheme === 'press') spot = { x: w.x, y: w.y + 1 };                       // stay in his hip pocket
@@ -651,8 +811,9 @@
         spot.y = clamp(spot.y, 0, E.SIZE);
         commit(cb, choose(play, cb, claimed, (m) => cheb(m, spot) * 1.5 + eu(m, spot) * 0.2, 0.6));
       }
-      if (matchers.length) matchCoverage(play, matchers, wrs, claimed, commit);
-      if (safety && pkg.s === 'match') {
+      if (matchers.length && scheme === 'read') readCoverage(play, matchers, wrs, claimed, commit);
+      else if (matchers.length) matchCoverage(play, matchers, wrs, claimed, commit);
+      if (safety && (pkg.s === 'match' || pkg.s === 'read')) {
         // (covered above)
       } else if (safety && pkg.s === 'robber') {
         // Sit in the short middle, between the receivers.
@@ -690,8 +851,10 @@
       for (let x = -1; x <= E.SIZE + 1; x += 2) {   // incl. just off the sidelines
         const dw = Math.min(...wrs.map((w) => cheb(w, { x, y })));
         const value = (y - E.LOS) * MATCH.depthWeight + 1;
-        if (dw <= MATCH.reach) T.push({ x, y, r: MATCH.radius, w: value });
-        if (dw <= MATCH.nextReach) T.push({ x, y, r: MATCH.nextRadius, w: value * MATCH.nextWeight });
+        // A receiver who can get onto the exact spot beats one defender, so
+        // those squares need two (double coverage).
+        if (dw <= MATCH.reach) T.push({ x, y, r: MATCH.radius, w: value, need: dw <= 2 ? MATCH.double : 1 });
+        if (dw <= MATCH.nextReach) T.push({ x, y, r: MATCH.nextRadius, w: value * MATCH.nextWeight, need: 1 });
       }
     }
     const order = defenders.slice().sort((a, b) =>
@@ -699,12 +862,42 @@
     for (const d of order) {
       const o = choose(play, d, claimed, (m) => {
         let cover = 0;
-        for (const t of T) if (t.w > 0 && cheb(m, t) <= t.r) cover += t.w;
+        for (const t of T) if (t.w > 0 && t.need > 0 && cheb(m, t) <= t.r) cover += t.w / t.need;
         return -cover;
       }, MATCH.jitter);
       commit(d, o);
-      for (const t of T) if (cheb(o, t) <= t.r) t.w = 0;
+      for (const t of T) if (cheb(o, t) <= t.r) t.need -= 1;
     }
+  }
+
+  /**
+   * Read coverage: project each receiver one more step along his last move.
+   * A moving receiver gets a defender on the spot he's heading for (and a
+   * second one next to it); a receiver who stood still gets two defenders
+   * right next to him (double coverage beats a receiver waiting on a spot).
+   * Uses where receivers stood a step ago (public: play.prev).
+   */
+  function readCoverage(play, defenders, wrs, claimed, commit) {
+    const hist = play.prev || {};
+    const proj = wrs.map((w) => {
+      const h = hist[w.id];
+      const dx = h ? w.x - h.x : 0, dy = h ? w.y - h.y : 0;
+      return { w, still: !dx && !dy, x: clamp(w.x + dx, 0, E.SIZE), y: clamp(w.y + dy, 0, E.SIZE) };
+    }).sort((a, b) => b.y - a.y);
+    const free = defenders.slice();
+    for (const p of proj) {
+      for (let k = 0; k < 2 && free.length; k++) {
+        const spot = p.still ? p.w : p;
+        free.sort((a, b) => cheb(a, spot) - cheb(b, spot));
+        const d = free.shift();
+        const exact = !p.still && k === 0;
+        commit(d, choose(play, d, claimed, (m) => {
+          const dist = cheb(m, spot);
+          return exact ? dist : (dist === 1 ? 0 : dist === 0 ? 0.5 : dist);
+        }, 0.2));
+      }
+    }
+    if (free.length) matchCoverage(play, free, wrs, claimed, commit);
   }
 
   /**
@@ -715,7 +908,7 @@
   function pursue(play, carrier, defenders, claimed, commit) {
     const defs = play.players.filter((p) => p.team === 'D');
     const opts = options(play, carrier, new Set());
-    const costs = opts.map((o) => runCost(play, o, defs));
+    const costs = opts.map((o) => runCost(play, o, defs, carrier.id === 'QB' && carrier.y < E.LOS ? null : carrier));
     const min = Math.min(...costs);
     const spots = opts.map((o, i) => ({ x: o.x, y: o.y, w: Math.exp(-(costs[i] - min) / 2.5) }));
     const total = spots.reduce((a, b) => a + b.w, 0);
@@ -742,7 +935,8 @@
     offenseSetup, defenseSetup, passPlans, orders, throwDecision,
     // Testing hooks: force one defensive package, or set the package mix.
     _forceScheme: (name) => { MIX = [name]; },
-    _setMix: (mix) => { MIX = mix.slice(); },
+    _setMix: (mix) => { MIX = mix.slice(); belief = null; },
+    _belief: () => belief,
     _set: (obj) => { for (const [k, v] of Object.entries(obj)) Object.assign(TUNE[k], v); },
     PACKAGES,
   };
